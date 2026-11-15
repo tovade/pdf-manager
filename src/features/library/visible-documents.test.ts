@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+
+import type { Document } from "@/lib/api";
+
+import { filterDocuments } from "./visible-documents";
+
+const doc = (id: string, displayName: string, categoryId: string | null): Document => ({
+  id,
+  displayName,
+  fileName: `${displayName}.pdf`,
+  hash: id,
+  pageCount: 1,
+  categoryId,
+  sizeBytes: 1,
+  parentDocumentId: null,
+  createdAt: 0,
+  updatedAt: 0,
+  path: "",
+  missing: false,
+});
+
+const docs = [doc("1", "Tax Return 2024", "tax"), doc("2", "Résumé", null), doc("3", "Lease", "home")];
+
+describe("filterDocuments", () => {
+  it("filters by view", () => {
+    expect(filterDocuments(docs, { kind: "all" }, "").map((d) => d.id)).toEqual(["1", "2", "3"]);
+    expect(filterDocuments(docs, { kind: "uncategorized" }, "").map((d) => d.id)).toEqual(["2"]);
+    expect(filterDocuments(docs, { kind: "category", id: "home" }, "").map((d) => d.id)).toEqual(["3"]);
+  });
+
+  it("search is case/accent-insensitive and matches all terms", () => {
+    expect(filterDocuments(docs, { kind: "all" }, "resume").map((d) => d.id)).toEqual(["2"]);
+    expect(filterDocuments(docs, { kind: "all" }, "TAX 2024").map((d) => d.id)).toEqual(["1"]);
+    expect(filterDocuments(docs, { kind: "all" }, "tax 2023")).toEqual([]);
+  });
+});

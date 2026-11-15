@@ -1,0 +1,214 @@
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { InboxIcon, LibraryIcon, PlusIcon } from "lucide-react";
+import { useMemo, useState } from "react";
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupAction,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSkeleton,
+} from "@/components/ui/sidebar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { Category } from "@/lib/api";
+import { formatBytes, pluralize } from "@/lib/format";
+import { useCategories, useDeleteCategory, useDocuments, useReorderCategories } from "@/lib/queries";
+import { useUi, type LibraryView } from "@/stores/ui";
+
+import logoUrl from "../../../assets/logo.svg?url";
+
+import { CategoryDialog } from "./category-dialog";
+import { CategoryItem, DroppableViewItem, type CategoryActions } from "./category-item";
+import { categoryIcon } from "./category-style";
+import { categoryDndId } from "./dnd-types";
+import { useImport } from "./import";
+
+function sameView(a: LibraryView, b: LibraryView): boolean {
+  if (a.kind !== b.kind) return false;
+  return a.kind !== "category" || (b.kind === "category" && a.id === b.id);
+}
+
+export function AppSidebar() {
+  const view = useUi((s) => s.view);
+  const setView = useUi((s) => s.setView);
+  const { data: documents } = useDocuments();
+  const { data: categories, isPending: categoriesPending } = useCategories();
+  const reorder = useReorderCategories();
+  const deleteCategory = useDeleteCategory();
+  const { pickAndImport } = useImport();
+
+  const [dialog, setDialog] = useState<{ open: boolean; category?: Category }>({ open: false });
+  const [toDelete, setToDelete] = useState<Category | null>(null);
+
+  const counts = useMemo(() => {
+    const byCategory = new Map<string, number>();
+    let uncategorized = 0;
+    let bytes = 0;
+    for (const d of documents ?? []) {
+      bytes += d.sizeBytes;
+      if (d.categoryId) byCategory.set(d.categoryId, (byCategory.get(d.categoryId) ?? 0) + 1);
+      else uncategorized++;
+    }
+    return { byCategory, uncategorized, all: documents?.length ?? 0, bytes };
+  }, [documents]);
+
+  const sortableIds = useMemo(() => categories?.map((c) => categoryDndId(c.id)) ?? [], [categories]);
+
+  const actions: CategoryActions = {
+    onEdit: (category) => setDialog({ open: true, category }),
+    onDelete: setToDelete,
+    onImport: (c) => void pickAndImport(c.id),
+    onMove: (c, delta) => {
+      if (!categories) return;
+      const ids = categories.map((x) => x.id);
+      const from = ids.indexOf(c.id);
+      const to = from + delta;
+      if (from === -1 || to < 0 || to >= ids.length) return;
+      ids.splice(from, 1);
+      ids.splice(to, 0, c.id);
+      reorder.mutate(ids);
+    },
+  };
+
+  const confirmDelete = () => {
+    if (!toDelete) return;
+    const c = toDelete;
+    deleteCategory.mutate(c.id, {
+      onSuccess: () => {
+        if (view.kind === "category" && view.id === c.id) setView({ kind: "all" });
+      },
+    });
+    setToDelete(null);
+  };
+  const deleteCount = toDelete ? (counts.byCategory.get(toDelete.id) ?? 0) : 0;
+
+  return (
+    <Sidebar collapsible="offcanvas">
+      <SidebarHeader className="px-4 pt-4 pb-2">
+        <div className="flex items-center gap-2 font-semibold tracking-tight">
+          <img src={logoUrl} alt="" className="size-7" draggable={false} />
+          PDFShelf
+        </div>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupLabel>Library</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={sameView(view, { kind: "all" })}
+                  onClick={() => setView({ kind: "all" })}
+                >
+                  <LibraryIcon />
+                  <span>All PDFs</span>
+                </SidebarMenuButton>
+                <SidebarMenuBadge>{counts.all}</SidebarMenuBadge>
+              </SidebarMenuItem>
+              <DroppableViewItem
+                icon={InboxIcon}
+                label="Uncategorized"
+                count={counts.uncategorized}
+                active={sameView(view, { kind: "uncategorized" })}
+                onSelect={() => setView({ kind: "uncategorized" })}
+              />
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel>Categories</SidebarGroupLabel>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <SidebarGroupAction aria-label="New category" onClick={() => setDialog({ open: true })}>
+                <PlusIcon />
+              </SidebarGroupAction>
+            </TooltipTrigger>
+            <TooltipContent side="right">New category</TooltipContent>
+          </Tooltip>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {categoriesPending &&
+                Array.from({ length: 3 }, (_, i) => (
+                  <SidebarMenuItem key={i}>
+                    <SidebarMenuSkeleton showIcon />
+                  </SidebarMenuItem>
+                ))}
+              <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
+                {categories?.map((c, index) => (
+                  <CategoryItem
+                    key={c.id}
+                    category={c}
+                    icon={categoryIcon(c.icon)}
+                    count={counts.byCategory.get(c.id) ?? 0}
+                    active={sameView(view, { kind: "category", id: c.id })}
+                    index={index}
+                    total={categories.length}
+                    onSelect={() => setView({ kind: "category", id: c.id })}
+                    actions={actions}
+                  />
+                ))}
+              </SortableContext>
+              {categories?.length === 0 && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    onClick={() => setDialog({ open: true })}
+                    className="text-muted-foreground"
+                  >
+                    <PlusIcon />
+                    <span>New category</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+      <SidebarFooter className="px-4 py-3 text-xs text-muted-foreground">
+        {pluralize(counts.all, "PDF")} · {formatBytes(counts.bytes)}
+      </SidebarFooter>
+
+      <CategoryDialog
+        open={dialog.open}
+        category={dialog.category}
+        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
+      />
+      <AlertDialog open={toDelete !== null} onOpenChange={(open) => !open && setToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{toDelete?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteCount > 0
+                ? `The ${pluralize(deleteCount, "PDF")} in this category will move to Uncategorized. No files are deleted.`
+                : "This category is empty."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={confirmDelete}>
+              Delete category
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Sidebar>
+  );
+}

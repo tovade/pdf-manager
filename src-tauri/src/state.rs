@@ -1,0 +1,40 @@
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::Connection;
+
+use crate::paths::Paths;
+use crate::pdf::worker::PdfWorker;
+
+pub struct AppState {
+    /// Connection for writes (and reads inside write flows).
+    writer: Mutex<Connection>,
+    /// Separate connection for reads (WAL lets it run while a long import holds the writer),
+    /// used by listing and the thumbnail protocol.
+    reader: Mutex<Connection>,
+    pub paths: Paths,
+    pub pdf: PdfWorker,
+}
+
+fn lock(m: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    // A panic while holding the lock can't leave SQLite in a bad state; keep going.
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl AppState {
+    pub fn new(writer: Connection, reader: Connection, paths: Paths, pdf: PdfWorker) -> Self {
+        Self {
+            writer: Mutex::new(writer),
+            reader: Mutex::new(reader),
+            paths,
+            pdf,
+        }
+    }
+
+    pub fn db(&self) -> MutexGuard<'_, Connection> {
+        lock(&self.writer)
+    }
+
+    pub fn read_db(&self) -> MutexGuard<'_, Connection> {
+        lock(&self.reader)
+    }
+}

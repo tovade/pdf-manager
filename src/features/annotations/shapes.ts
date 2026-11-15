@@ -1,0 +1,205 @@
+/** Hit-testing, bounds and transforms for annotation payloads (pure, unit-tested). */
+import type { AnnotationPayload } from "@/lib/api";
+
+import {
+  applyMatrix,
+  boundsOf,
+  displayRectToUser,
+  displayToUser,
+  invertMatrix,
+  userRectToDisplay,
+  userToDisplay,
+  userToDisplayMatrix,
+  type PageBox,
+  type Point,
+  type Rect,
+} from "./geometry";
+
+export type Kind = AnnotationPayload["kind"];
+export type PayloadOf<K extends Kind> = Extract<AnnotationPayload, { kind: K }>;
+
+/** Highlighter look (shared with the exporter). */
+export const HIGHLIGHTER_OPACITY = 0.35;
+
+export function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
+function distanceToPolyline(p: Point, pts: readonly Point[]): number {
+  const first = pts[0];
+  if (!first) return Infinity;
+  if (pts.length === 1) return Math.hypot(p[0] - first[0], p[1] - first[1]);
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    if (a && b) best = Math.min(best, distanceToSegment(p, a, b));
+  }
+  return best;
+}
+
+const inRect = (p: Point, r: Rect, pad = 0) =>
+  p[0] >= r.x - pad && p[0] <= r.x + r.width + pad && p[1] >= r.y - pad && p[1] <= r.y + r.height + pad;
+
+/** Display-space rect of a text box (its x/y are the display top-left, in user space). */
+export function textDisplayRect(box: PageBox, p: PayloadOf<"text">): Rect {
+  const [x, y] = userToDisplay(box, [p.x, p.y]);
+  return { x, y, width: p.width, height: p.height };
+}
+
+/**
+ * Whether user-space point `p` hits the annotation. `tolerance` is in points and gives thin
+ * strokes a comfortable target.
+ */
+export function hitTest(payload: AnnotationPayload, box: PageBox, p: Point, tolerance: number): boolean {
+  switch (payload.kind) {
+    case "pen":
+    case "highlighter":
+      return (
+        distanceToPolyline(
+          p,
+          payload.points.map(([x, y]) => [x, y] as const),
+        ) <=
+        payload.width / 2 + tolerance
+      );
+    case "line":
+    case "arrow":
+      return (
+        distanceToSegment(p, [payload.x1, payload.y1], [payload.x2, payload.y2]) <=
+        payload.width / 2 + tolerance
+      );
+    case "rect": {
+      const r = payload;
+      const pad = r.strokeWidth / 2 + tolerance;
+      if (r.fill) return inRect(p, r, pad);
+      if (!inRect(p, r, pad)) return false;
+      const inner = { x: r.x + pad, y: r.y + pad, width: r.width - pad * 2, height: r.height - pad * 2 };
+      return inner.width <= 0 || inner.height <= 0 || !inRect(p, inner);
+    }
+    case "ellipse": {
+      const rx = payload.width / 2;
+      const ry = payload.height / 2;
+      if (rx <= 0 || ry <= 0) return false;
+      const nx = (p[0] - (payload.x + rx)) / rx;
+      const ny = (p[1] - (payload.y + ry)) / ry;
+      const d = Math.hypot(nx, ny);
+      if (payload.fill && d <= 1) return true;
+      return Math.abs(d - 1) * Math.min(rx, ry) <= payload.strokeWidth / 2 + tolerance;
+    }
+    case "text":
+      return inRect(userToDisplay(box, p), textDisplayRect(box, payload), tolerance);
+  }
+}
+
+/** Bounding box in display space (for selection outlines and handles). */
+export function displayBounds(payload: AnnotationPayload, box: PageBox): Rect {
+  const pad = (r: Rect, w: number) => ({
+    x: r.x - w / 2,
+    y: r.y - w / 2,
+    width: r.width + w,
+    height: r.height + w,
+  });
+  switch (payload.kind) {
+    case "pen":
+    case "highlighter":
+      return pad(boundsOf(payload.points.map(([x, y]) => userToDisplay(box, [x, y]))), payload.width);
+    case "line":
+    case "arrow":
+      return pad(
+        boundsOf([
+          userToDisplay(box, [payload.x1, payload.y1]),
+          userToDisplay(box, [payload.x2, payload.y2]),
+        ]),
+        payload.width,
+      );
+    case "rect":
+    case "ellipse":
+      return pad(userRectToDisplay(box, payload), payload.strokeWidth);
+    case "text":
+      return textDisplayRect(box, payload);
+  }
+}
+
+/** Converts a display-space displacement into a user-space one (linear part only). */
+export function displayDeltaToUser(box: PageBox, [dx, dy]: Point): [number, number] {
+  const inv = invertMatrix(userToDisplayMatrix(box));
+  const [ox, oy] = applyMatrix(inv, [0, 0]);
+  const [x, y] = applyMatrix(inv, [dx, dy]);
+  return [x - ox, y - oy];
+}
+
+/** Moves an annotation by a user-space offset. */
+export function translate(payload: AnnotationPayload, dx: number, dy: number): AnnotationPayload {
+  switch (payload.kind) {
+    case "pen":
+      return {
+        ...payload,
+        points: payload.points.map(([x, y, p]) => [x + dx, y + dy, p]),
+        outline: payload.outline?.map(([x, y]) => [x + dx, y + dy]),
+      };
+    case "highlighter":
+      return { ...payload, points: payload.points.map(([x, y, p]) => [x + dx, y + dy, p]) };
+    case "line":
+    case "arrow":
+      return {
+        ...payload,
+        x1: payload.x1 + dx,
+        y1: payload.y1 + dy,
+        x2: payload.x2 + dx,
+        y2: payload.y2 + dy,
+      };
+    case "rect":
+    case "ellipse":
+    case "text":
+      return { ...payload, x: payload.x + dx, y: payload.y + dy };
+  }
+}
+
+/** Resizes a rect/ellipse to a new display-space rect. */
+export function resizeShape<K extends "rect" | "ellipse">(
+  payload: PayloadOf<K>,
+  box: PageBox,
+  display: Rect,
+): PayloadOf<K> {
+  const r = displayRectToUser(box, display);
+  return { ...payload, x: r.x, y: r.y, width: r.width, height: r.height };
+}
+
+/** Moves a text box so its display top-left is at `display` (x, y) with the given width. */
+export function placeText(payload: PayloadOf<"text">, box: PageBox, display: Rect): PayloadOf<"text"> {
+  const [x, y] = displayToUser(box, [display.x, display.y]);
+  return { ...payload, x, y, width: display.width };
+}
+
+export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+export const HANDLES: readonly Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+
+/** Applies a handle drag (display-space delta) to a display rect; keeps a minimum size. */
+export function dragHandle(r: Rect, handle: Handle, dx: number, dy: number, min = 4): Rect {
+  let { x, y, width, height } = r;
+  if (handle.includes("w")) {
+    const nx = Math.min(x + dx, x + width - min);
+    width += x - nx;
+    x = nx;
+  }
+  if (handle.includes("e")) width = Math.max(min, width + dx);
+  if (handle.includes("n")) {
+    const ny = Math.min(y + dy, y + height - min);
+    height += y - ny;
+    y = ny;
+  }
+  if (handle.includes("s")) height = Math.max(min, height + dy);
+  return { x, y, width, height };
+}
+
+export function handlePosition(r: Rect, h: Handle): [number, number] {
+  const cx = r.x + r.width / 2;
+  const cy = r.y + r.height / 2;
+  const x = h.includes("w") ? r.x : h.includes("e") ? r.x + r.width : cx;
+  const y = h.includes("n") ? r.y : h.includes("s") ? r.y + r.height : cy;
+  return [x, y];
+}

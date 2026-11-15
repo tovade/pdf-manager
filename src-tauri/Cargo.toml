@@ -1,0 +1,48 @@
+[package]
+name = "pdfshelf"
+version = "0.1.0"
+description = "PDFShelf - a local-first PDF manager"
+authors = ["PDFShelf contributors"]
+edition = "2024"
+
+[lib]
+# The `_lib` suffix avoids a name clash between the lib and bin targets on Windows
+# (https://github.com/rust-lang/cargo/issues/8519).
+name = "pdfshelf_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5", features = [] }
+
+[dependencies]
+tauri = { version = "2.12", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2.6"
+tauri-plugin-opener = "2.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# tauri-specta v2 is still a release candidate: pin exact versions (see its README).
+specta = { version = "=2.0.0-rc.28", features = ["derive", "function"] }
+specta-typescript = "=0.0.15"
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+pdfium-render = { version = "0.9.5", default-features = false, features = ["pdfium_latest", "image_latest", "thread_safe"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+blake3 = "1.8"
+uuid = { version = "1", features = ["v4"] }
+unicode-normalization = "0.1"
+percent-encoding = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev.package."*"]
+# Dependencies (pdfium bindings, image, sqlite) are much faster with optimizations even in dev.
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

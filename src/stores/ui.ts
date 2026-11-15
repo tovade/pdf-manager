@@ -1,0 +1,82 @@
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+export type LibraryView = { kind: "all" } | { kind: "uncategorized" } | { kind: "category"; id: string };
+export type ViewMode = "grid" | "list";
+
+export const SIDEBAR_MIN = 180;
+export const SIDEBAR_MAX = 420;
+export const SIDEBAR_DEFAULT = 240;
+
+interface UiState {
+  view: LibraryView;
+  viewMode: ViewMode;
+  search: string;
+  sidebarWidth: number;
+  /** Open viewer tabs (document ids), in tab order. */
+  openDocs: string[];
+  /** "library" or a document id. */
+  activeTab: string;
+
+  setView: (view: LibraryView) => void;
+  setViewMode: (mode: ViewMode) => void;
+  setSearch: (search: string) => void;
+  setSidebarWidth: (width: number) => void;
+  openDocument: (id: string) => void;
+  closeDocument: (id: string) => void;
+  closeDocuments: (ids: readonly string[]) => void;
+  setActiveTab: (tab: string) => void;
+}
+
+export const LIBRARY_TAB = "library";
+
+export function clampSidebar(width: number): number {
+  return Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)));
+}
+
+/** Persisted to localStorage (per-device preferences only; library data lives in SQLite). */
+export const useUi = create<UiState>()(
+  persist(
+    (set) => ({
+      view: { kind: "all" },
+      viewMode: "grid",
+      search: "",
+      sidebarWidth: SIDEBAR_DEFAULT,
+      openDocs: [],
+      activeTab: LIBRARY_TAB,
+
+      setView: (view) => set({ view, activeTab: LIBRARY_TAB }),
+      setViewMode: (viewMode) => set({ viewMode }),
+      setSearch: (search) => set({ search }),
+      setSidebarWidth: (width) => set({ sidebarWidth: clampSidebar(width) }),
+      openDocument: (id) =>
+        set((s) => ({
+          openDocs: s.openDocs.includes(id) ? s.openDocs : [...s.openDocs, id],
+          activeTab: id,
+        })),
+      closeDocument: (id) =>
+        set((s) => {
+          const idx = s.openDocs.indexOf(id);
+          const openDocs = s.openDocs.filter((d) => d !== id);
+          let activeTab = s.activeTab;
+          if (activeTab === id) {
+            activeTab = openDocs[Math.min(idx, openDocs.length - 1)] ?? LIBRARY_TAB;
+          }
+          return { openDocs, activeTab };
+        }),
+      closeDocuments: (ids) =>
+        set((s) => {
+          const openDocs = s.openDocs.filter((d) => !ids.includes(d));
+          const activeTab = openDocs.includes(s.activeTab) ? s.activeTab : LIBRARY_TAB;
+          return { openDocs, activeTab };
+        }),
+      setActiveTab: (activeTab) => set({ activeTab }),
+    }),
+    {
+      name: "pdfshelf.ui",
+      version: 1,
+      storage: createJSONStorage(() => localStorage),
+      partialize: (s) => ({ viewMode: s.viewMode, sidebarWidth: s.sidebarWidth, view: s.view }),
+    },
+  ),
+);

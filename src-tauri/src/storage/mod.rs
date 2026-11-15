@@ -1,0 +1,612 @@
+//! Library storage: importing (hash + copy), renaming and deleting files, keeping the
+//! database and the file on disk consistent. Pure, synchronous and unit-tested; commands
+//! call these from blocking threads.
+
+pub mod naming;
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+use crate::db::documents::{self, DocumentRow};
+use crate::db::{new_id, now_ms};
+use crate::error::{AppError, AppResult};
+use crate::paths::Paths;
+use crate::pdf::worker::PdfProbe;
+use naming::{file_name_for, name_key, sanitize_display_name, unique_name, validate_display_name};
+
+#[derive(Debug)]
+pub enum ImportOutcome {
+    Imported(DocumentRow),
+    Duplicate(DocumentRow),
+}
+
+/// Streams the file through BLAKE3 and returns the hex digest.
+pub fn hash_file(path: &Path) -> AppResult<String> {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update_reader(BufReader::with_capacity(1 << 20, File::open(path)?))?;
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+/// Cheap sanity check before handing the file to PDFium: `%PDF-` within the first 1 KiB.
+fn has_pdf_header(path: &Path) -> AppResult<bool> {
+    let mut buf = [0u8; 1024];
+    let mut file = File::open(path)?;
+    let mut read = 0;
+    while read < buf.len() {
+        let n = file.read(&mut buf[read..])?;
+        if n == 0 {
+            break;
+        }
+        read += n;
+    }
+    Ok(buf[..read].windows(5).any(|w| w == b"%PDF-"))
+}
+
+fn conflict(name: &str) -> AppError {
+    AppError::NameConflict(format!("A PDF named \"{name}\" already exists"))
+}
+
+/// Picks a free display name based on `base` (DB and disk).
+fn free_name(conn: &Connection, paths: &Paths, base: &str) -> AppResult<String> {
+    unique_name(base, |candidate| {
+        Ok(documents::name_key_taken(conn, &name_key(candidate), None)?
+            || paths.document_file(&file_name_for(candidate)).exists())
+    })
+}
+
+/// Copies `src` into the library through the tmp dir so a crash never leaves a partial file
+/// under its final name. Returns the destination path.
+fn copy_into_library(paths: &Paths, src: &Path, file_name: &str) -> AppResult<PathBuf> {
+    let staging = paths.tmp.join(format!("{}.part", new_id()));
+    if let Err(e) = fs::copy(src, &staging) {
+        let _ = fs::remove_file(&staging);
+        return Err(e.into());
+    }
+    let dest = paths.document_file(file_name);
+    if dest.exists() {
+        let _ = fs::remove_file(&staging);
+        return Err(conflict(file_name.trim_end_matches(".pdf")));
+    }
+    if let Err(e) = fs::rename(&staging, &dest) {
+        let _ = fs::remove_file(&staging);
+        return Err(e.into());
+    }
+    Ok(dest)
+}
+
+/// Imports one file. Duplicates (same content hash) are reported, not re-imported.
+pub fn import_file(
+    conn: &Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    src: &Path,
+    category_id: Option<&str>,
+    preferred_name: Option<&str>,
+    parent_document_id: Option<&str>,
+) -> AppResult<ImportOutcome> {
+    let meta = fs::metadata(src).map_err(|_| AppError::FileMissing("File not found".into()))?;
+    if !meta.is_file() {
+        return Err(AppError::InvalidPdf("Not a file".into()));
+    }
+    let is_pdf_ext = src
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    if !is_pdf_ext || !has_pdf_header(src)? {
+        return Err(AppError::InvalidPdf("Not a PDF file".into()));
+    }
+
+    let hash = hash_file(src)?;
+    if let Some(existing) = documents::find_by_hash(conn, &hash)? {
+        return Ok(ImportOutcome::Duplicate(existing));
+    }
+
+    let info = probe.probe(src)?;
+
+    let stem = preferred_name
+        .map(str::to_string)
+        .or_else(|| src.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let display_name = free_name(conn, paths, &sanitize_display_name(&stem))?;
+    let file_name = file_name_for(&display_name);
+    let dest = copy_into_library(paths, src, &file_name)?;
+
+    let now = now_ms();
+    let row = DocumentRow {
+        id: new_id(),
+        name_key: name_key(&display_name),
+        display_name,
+        file_name,
+        hash,
+        page_count: i64::from(info.page_count),
+        category_id: category_id.map(str::to_string),
+        size_bytes: meta.len() as i64,
+        parent_document_id: parent_document_id.map(str::to_string),
+        created_at: now,
+        updated_at: now,
+    };
+    if let Err(e) = documents::insert(conn, &row) {
+        let _ = fs::remove_file(&dest);
+        return Err(e);
+    }
+    Ok(ImportOutcome::Imported(row))
+}
+
+/// Renames a document: file on disk first, then the DB; rolls the file back if the DB update
+/// fails so the two never diverge.
+pub fn rename_document(
+    conn: &Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    id: &str,
+    new_name: &str,
+) -> AppResult<DocumentRow> {
+    let row = documents::get(conn, id)?;
+    let name = validate_display_name(new_name)?;
+    if name == row.display_name {
+        return Ok(row);
+    }
+    let key = name_key(&name);
+    if documents::name_key_taken(conn, &key, Some(id))? {
+        return Err(conflict(&name));
+    }
+    let file_name = file_name_for(&name);
+    let old = paths.document_file(&row.file_name);
+    let new = paths.document_file(&file_name);
+    if !old.is_file() {
+        return Err(AppError::FileMissing(
+            "The file for this PDF is missing, so it can't be renamed.".into(),
+        ));
+    }
+    // A stray file with that name (not ours): don't clobber it. Case-only renames are fine.
+    if key != row.name_key && new.exists() {
+        return Err(conflict(&name));
+    }
+
+    probe.release();
+    fs::rename(&old, &new)?;
+    if let Err(e) = documents::update_name(conn, id, &name, &file_name, &key) {
+        let _ = fs::rename(&new, &old);
+        return Err(e);
+    }
+    documents::get(conn, id)
+}
+
+/// Renames several documents atomically (all or nothing), allowing swaps such as A↔B.
+pub fn batch_rename(
+    conn: &mut Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    items: &[(String, String)],
+) -> AppResult<Vec<DocumentRow>> {
+    struct Plan {
+        id: String,
+        name: String,
+        key: String,
+        old: PathBuf,
+        new: PathBuf,
+        staged: PathBuf,
+    }
+
+    let batch_ids: HashSet<&str> = items.iter().map(|(id, _)| id.as_str()).collect();
+    if batch_ids.len() != items.len() {
+        return Err(AppError::Internal("duplicate document in batch".into()));
+    }
+    let mut seen_keys = HashSet::new();
+    let mut plans = Vec::new();
+    let mut batch_old_keys = HashSet::new();
+    for (id, new_name) in items {
+        let row = documents::get(conn, id)?;
+        batch_old_keys.insert(row.name_key.clone());
+        let name = validate_display_name(new_name)
+            .map_err(|e| AppError::InvalidName(format!("{}: {e}", row.display_name)))?;
+        let key = name_key(&name);
+        if !seen_keys.insert(key.clone()) {
+            return Err(AppError::NameConflict(format!(
+                "Two PDFs would both be named \"{name}\""
+            )));
+        }
+        let old = paths.document_file(&row.file_name);
+        if !old.is_file() {
+            return Err(AppError::FileMissing(format!(
+                "The file for \"{}\" is missing",
+                row.display_name
+            )));
+        }
+        if name == row.display_name {
+            continue;
+        }
+        plans.push(Plan {
+            new: paths.document_file(&file_name_for(&name)),
+            staged: paths.tmp.join(format!("{id}.renaming")),
+            id: id.clone(),
+            name,
+            key,
+            old,
+        });
+    }
+    // Conflicts with documents (or stray files) outside the batch.
+    for p in &plans {
+        let taken_by_other: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM documents WHERE name_key = ?1 AND id != ?2)",
+            rusqlite::params![p.key, p.id],
+            |r| r.get(0),
+        )?;
+        let other_in_batch = conn
+            .query_row(
+                "SELECT id FROM documents WHERE name_key = ?1",
+                [&p.key],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .is_some_and(|other| batch_ids.contains(other.as_str()));
+        if taken_by_other && !other_in_batch {
+            return Err(conflict(&p.name));
+        }
+        if !taken_by_other && p.new.exists() && !batch_old_keys.contains(&p.key) {
+            return Err(conflict(&p.name));
+        }
+    }
+    if plans.is_empty() {
+        return items
+            .iter()
+            .map(|(id, _)| documents::get(conn, id))
+            .collect();
+    }
+
+    probe.release();
+    // Phase 1: move everything aside; phase 2: move into final names. Undo on failure.
+    let mut staged: Vec<&Plan> = Vec::new();
+    let mut placed: Vec<&Plan> = Vec::new();
+    let undo = |staged: &[&Plan], placed: &[&Plan]| {
+        for p in placed {
+            let _ = fs::rename(&p.new, &p.staged);
+        }
+        for p in staged {
+            let _ = fs::rename(&p.staged, &p.old);
+        }
+    };
+    for p in &plans {
+        if let Err(e) = fs::rename(&p.old, &p.staged) {
+            undo(&staged, &placed);
+            return Err(e.into());
+        }
+        staged.push(p);
+    }
+    for p in &plans {
+        if let Err(e) = fs::rename(&p.staged, &p.new) {
+            undo(&staged, &placed);
+            return Err(e.into());
+        }
+        placed.push(p);
+    }
+
+    let db_result = (|| -> AppResult<()> {
+        let tx = conn.transaction()?;
+        // Temporary keys first so swaps don't trip the UNIQUE constraint mid-way.
+        for p in &plans {
+            tx.execute(
+                "UPDATE documents SET name_key = '#renaming#' || id WHERE id = ?1",
+                [&p.id],
+            )?;
+        }
+        for p in &plans {
+            documents::update_name(&tx, &p.id, &p.name, &file_name_for(&p.name), &p.key)?;
+        }
+        tx.commit()?;
+        Ok(())
+    })();
+    if let Err(e) = db_result {
+        undo(&staged, &placed);
+        return Err(e);
+    }
+    items
+        .iter()
+        .map(|(id, _)| documents::get(conn, id))
+        .collect()
+}
+
+/// Deletes the library copy, its cached thumbnails and the DB row (annotations cascade).
+pub fn delete_document(
+    conn: &Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    id: &str,
+) -> AppResult<()> {
+    let row = documents::get(conn, id)?;
+    probe.release();
+    match fs::remove_file(paths.document_file(&row.file_name)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    remove_thumbnails(paths, &row.hash);
+    documents::delete(conn, id)
+}
+
+pub fn thumbnail_path(paths: &Paths, hash: &str, page: u32, width: u32) -> PathBuf {
+    paths.thumbs.join(format!("{hash}-p{page}-w{width}.jpg"))
+}
+
+fn remove_thumbnails(paths: &Paths, hash: &str) {
+    let prefix = format!("{hash}-");
+    if let Ok(entries) = fs::read_dir(&paths.thumbs) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+    use crate::pdf::worker::ProbeInfo;
+
+    /// Pretends every file with a PDF header has 2 pages, unless it contains "/Encrypt".
+    struct FakeProbe;
+    impl PdfProbe for FakeProbe {
+        fn probe(&self, path: &Path) -> AppResult<ProbeInfo> {
+            let bytes = fs::read(path)?;
+            if bytes.windows(8).any(|w| w == b"/Encrypt") {
+                return Err(AppError::PasswordProtected("locked".into()));
+            }
+            Ok(ProbeInfo { page_count: 2 })
+        }
+        fn release(&self) {}
+    }
+
+    struct Env {
+        _dir: tempfile::TempDir,
+        src: PathBuf,
+        paths: Paths,
+        conn: Connection,
+    }
+
+    fn env() -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("data")).unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        Env {
+            _dir: dir,
+            src,
+            paths,
+            conn: open_in_memory().unwrap(),
+        }
+    }
+
+    fn write_pdf(env: &Env, name: &str, body: &str) -> PathBuf {
+        let p = env.src.join(name);
+        fs::write(&p, format!("%PDF-1.7\n{body}\n%%EOF")).unwrap();
+        p
+    }
+
+    fn import(env: &Env, path: &Path) -> AppResult<ImportOutcome> {
+        import_file(&env.conn, &env.paths, &FakeProbe, path, None, None, None)
+    }
+
+    fn imported(outcome: AppResult<ImportOutcome>) -> DocumentRow {
+        match outcome.unwrap() {
+            ImportOutcome::Imported(row) => row,
+            ImportOutcome::Duplicate(_) => panic!("unexpected duplicate"),
+        }
+    }
+
+    #[test]
+    fn import_copies_file_and_records_metadata() {
+        let env = env();
+        let src = write_pdf(&env, "Annual Report.PDF", "a");
+        let row = imported(import(&env, &src));
+        assert_eq!(row.display_name, "Annual Report");
+        assert_eq!(row.file_name, "Annual Report.pdf");
+        assert_eq!(row.page_count, 2);
+        assert_eq!(row.hash, hash_file(&src).unwrap());
+        let stored = env.paths.document_file(&row.file_name);
+        assert_eq!(fs::read(&stored).unwrap(), fs::read(&src).unwrap());
+        assert!(src.exists(), "the original is never moved");
+        assert_eq!(
+            fs::read_dir(&env.paths.tmp).unwrap().count(),
+            0,
+            "no staging leftovers"
+        );
+    }
+
+    #[test]
+    fn import_detects_duplicates_by_content() {
+        let env = env();
+        let a = write_pdf(&env, "a.pdf", "same");
+        let b = write_pdf(&env, "b.pdf", "same");
+        let first = imported(import(&env, &a));
+        match import(&env, &b).unwrap() {
+            ImportOutcome::Duplicate(existing) => assert_eq!(existing.id, first.id),
+            ImportOutcome::Imported(_) => panic!("expected duplicate"),
+        }
+        assert_eq!(documents::list(&env.conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn import_suffixes_clashing_names_case_insensitively() {
+        let env = env();
+        fs::create_dir_all(env.src.join("x")).unwrap();
+        let a = write_pdf(&env, "Report.pdf", "1");
+        let b = env.src.join("x/report.pdf");
+        fs::write(&b, "%PDF-1.7\n2").unwrap();
+        imported(import(&env, &a));
+        let second = imported(import(&env, &b));
+        assert_eq!(second.display_name, "report (2)");
+    }
+
+    #[test]
+    fn import_rejects_non_pdfs_and_reports_probe_errors() {
+        let env = env();
+        let txt = env.src.join("notes.pdf");
+        fs::write(&txt, "just text").unwrap();
+        assert!(matches!(import(&env, &txt), Err(AppError::InvalidPdf(_))));
+
+        let wrong_ext = write_pdf(&env, "doc.txt", "x");
+        assert!(matches!(
+            import(&env, &wrong_ext),
+            Err(AppError::InvalidPdf(_))
+        ));
+
+        let locked = write_pdf(&env, "locked.pdf", "/Encrypt");
+        assert!(matches!(
+            import(&env, &locked),
+            Err(AppError::PasswordProtected(_))
+        ));
+
+        let missing = env.src.join("nope.pdf");
+        assert!(matches!(
+            import(&env, &missing),
+            Err(AppError::FileMissing(_))
+        ));
+        assert_eq!(fs::read_dir(&env.paths.library).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn rename_moves_file_and_updates_db() {
+        let env = env();
+        let row = imported(import(&env, &write_pdf(&env, "old.pdf", "x")));
+        let renamed =
+            rename_document(&env.conn, &env.paths, &FakeProbe, &row.id, " New name.pdf ").unwrap();
+        assert_eq!(renamed.display_name, "New name");
+        assert!(env.paths.document_file("New name.pdf").is_file());
+        assert!(!env.paths.document_file("old.pdf").exists());
+    }
+
+    #[test]
+    fn rename_case_only_change_works() {
+        let env = env();
+        let row = imported(import(&env, &write_pdf(&env, "report.pdf", "x")));
+        let renamed =
+            rename_document(&env.conn, &env.paths, &FakeProbe, &row.id, "Report").unwrap();
+        assert_eq!(renamed.file_name, "Report.pdf");
+        let on_disk: Vec<String> = fs::read_dir(&env.paths.library)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(on_disk, ["Report.pdf"]);
+    }
+
+    #[test]
+    fn rename_rejects_conflicts_and_invalid_names() {
+        let env = env();
+        let a = imported(import(&env, &write_pdf(&env, "a.pdf", "1")));
+        imported(import(&env, &write_pdf(&env, "b.pdf", "2")));
+        assert!(matches!(
+            rename_document(&env.conn, &env.paths, &FakeProbe, &a.id, "B"),
+            Err(AppError::NameConflict(_))
+        ));
+        assert!(matches!(
+            rename_document(&env.conn, &env.paths, &FakeProbe, &a.id, "bad/name"),
+            Err(AppError::InvalidName(_))
+        ));
+        // A stray file in the library that isn't tracked also blocks the name.
+        fs::write(env.paths.document_file("stray.pdf"), "x").unwrap();
+        assert!(matches!(
+            rename_document(&env.conn, &env.paths, &FakeProbe, &a.id, "stray"),
+            Err(AppError::NameConflict(_))
+        ));
+        assert!(
+            env.paths.document_file("a.pdf").is_file(),
+            "unchanged after failures"
+        );
+    }
+
+    #[test]
+    fn rename_rolls_back_file_when_db_update_fails() {
+        let env = env();
+        let row = imported(import(&env, &write_pdf(&env, "keep.pdf", "x")));
+        env.conn
+            .execute_batch(
+                "CREATE TRIGGER fail BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+        let result = rename_document(&env.conn, &env.paths, &FakeProbe, &row.id, "changed");
+        assert!(matches!(result, Err(AppError::Database(_))));
+        assert!(env.paths.document_file("keep.pdf").is_file());
+        assert!(!env.paths.document_file("changed.pdf").exists());
+    }
+
+    #[test]
+    fn rename_of_missing_file_reports_it() {
+        let env = env();
+        let row = imported(import(&env, &write_pdf(&env, "gone.pdf", "x")));
+        fs::remove_file(env.paths.document_file("gone.pdf")).unwrap();
+        assert!(matches!(
+            rename_document(&env.conn, &env.paths, &FakeProbe, &row.id, "other"),
+            Err(AppError::FileMissing(_))
+        ));
+        assert!(row.into_dto(&env.paths).missing);
+    }
+
+    #[test]
+    fn batch_rename_supports_swaps_and_is_atomic() {
+        let mut env = env();
+        let a = imported(import(&env, &write_pdf(&env, "A.pdf", "1")));
+        let b = imported(import(&env, &write_pdf(&env, "B.pdf", "2")));
+        let a_bytes = fs::read(env.paths.document_file("A.pdf")).unwrap();
+
+        let rows = batch_rename(
+            &mut env.conn,
+            &env.paths,
+            &FakeProbe,
+            &[(a.id.clone(), "B".into()), (b.id.clone(), "A".into())],
+        )
+        .unwrap();
+        assert_eq!(rows[0].display_name, "B");
+        assert_eq!(rows[1].display_name, "A");
+        assert_eq!(fs::read(env.paths.document_file("B.pdf")).unwrap(), a_bytes);
+
+        // Duplicate targets within the batch are rejected and nothing changes.
+        let err = batch_rename(
+            &mut env.conn,
+            &env.paths,
+            &FakeProbe,
+            &[(a.id.clone(), "Same".into()), (b.id.clone(), "same".into())],
+        );
+        assert!(matches!(err, Err(AppError::NameConflict(_))));
+        assert_eq!(documents::get(&env.conn, &a.id).unwrap().display_name, "B");
+    }
+
+    #[test]
+    fn batch_rename_rejects_names_taken_outside_batch() {
+        let mut env = env();
+        let a = imported(import(&env, &write_pdf(&env, "A.pdf", "1")));
+        imported(import(&env, &write_pdf(&env, "C.pdf", "3")));
+        let err = batch_rename(
+            &mut env.conn,
+            &env.paths,
+            &FakeProbe,
+            &[(a.id.clone(), "c".into())],
+        );
+        assert!(matches!(err, Err(AppError::NameConflict(_))));
+    }
+
+    #[test]
+    fn delete_removes_file_thumbnails_and_row() {
+        let env = env();
+        let row = imported(import(&env, &write_pdf(&env, "del.pdf", "x")));
+        let thumb = thumbnail_path(&env.paths, &row.hash, 0, 160);
+        fs::write(&thumb, b"jpg").unwrap();
+        delete_document(&env.conn, &env.paths, &FakeProbe, &row.id).unwrap();
+        assert!(!env.paths.document_file("del.pdf").exists());
+        assert!(!thumb.exists());
+        assert!(documents::list(&env.conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn delete_tolerates_already_missing_file() {
+        let env = env();
+        let row = imported(import(&env, &write_pdf(&env, "x.pdf", "x")));
+        fs::remove_file(env.paths.document_file("x.pdf")).unwrap();
+        delete_document(&env.conn, &env.paths, &FakeProbe, &row.id).unwrap();
+        assert!(documents::list(&env.conn).unwrap().is_empty());
+    }
+}

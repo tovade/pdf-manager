@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>PDFShelf</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f8dfb"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0b2a7a" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- App tile -->
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#tile)"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#sheen)"/>
+
+  <!-- Pages (nudged right so the group is optically centred on the shelf) -->
+  <g transform="translate(30 0)">
+    <!-- Back page, leaning against the others -->
+    <g filter="url(#shadow)">
+      <rect x="236" y="352" width="224" height="400" rx="26" fill="#bfd5fe" transform="rotate(-11 236 752)"/>
+    </g>
+
+    <!-- Middle page -->
+    <g filter="url(#shadow)">
+      <rect x="352" y="318" width="236" height="434" rx="26" fill="#dce8ff"/>
+      <rect x="392" y="380" width="120" height="18" rx="9" fill="#9dbcf7"/>
+    </g>
+
+    <!-- Front page with folded corner, text lines and a highlight -->
+    <g filter="url(#shadow)">
+      <path d="M512 268 h188 l92 92 v360 a32 32 0 0 1 -32 32 h-248 a32 32 0 0 1 -32 -32 v-420 a32 32 0 0 1 32 -32 z" fill="#ffffff"/>
+      <path d="M700 268 v60 a32 32 0 0 0 32 32 h60 z" fill="#bcd3fd"/>
+      <rect x="530" y="408" width="200" height="40" rx="10" fill="#facc15" opacity="0.85"/>
+      <rect x="540" y="418" width="150" height="20" rx="10" fill="#2f5ec4"/>
+      <rect x="540" y="484" width="196" height="20" rx="10" fill="#c3d4f5"/>
+      <rect x="540" y="540" width="168" height="20" rx="10" fill="#c3d4f5"/>
+      <rect x="540" y="596" width="188" height="20" rx="10" fill="#c3d4f5"/>
+      <rect x="540" y="652" width="120" height="20" rx="10" fill="#c3d4f5"/>
+    </g>
+  </g>
+
+  <!-- Shelf -->
+  <rect x="196" y="752" width="632" height="44" rx="22" fill="#ffffff"/>
+  <rect x="236" y="796" width="40" height="44" rx="10" fill="#ffffff" opacity="0.75"/>
+  <rect x="748" y="796" width="40" height="44" rx="10" fill="#ffffff" opacity="0.75"/>
+</svg>

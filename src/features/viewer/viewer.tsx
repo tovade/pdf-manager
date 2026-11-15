@@ -1,0 +1,180 @@
+import { FileWarningIcon, Loader2Icon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { useDocumentAnnotations } from "@/features/annotations/autosave";
+import { AnnotationLayer } from "@/features/annotations/layer";
+import { useAnnotationUi } from "@/features/annotations/store";
+import { AnnotationToolbar } from "@/features/annotations/toolbar";
+import { useAnnotationShortcuts } from "@/features/annotations/use-annotation-shortcuts";
+import { useDocuments } from "@/lib/queries";
+import { useLibraryActions } from "@/stores/library-actions";
+import { isMac } from "@/stores/selection";
+import { LIBRARY_TAB, useUi } from "@/stores/ui";
+import { useDocView, useViewerStore } from "@/stores/viewer";
+
+import { ExportMenu } from "./export-menu";
+import { clampZoom, zoomIn, zoomOut, type FitMode } from "./layout";
+import { PagesView, type PagesViewApi } from "./pages-view";
+import { usePdfDocument, type PageInfo } from "./pdf";
+import { ThumbnailRail } from "./thumbnail-rail";
+import { ViewerToolbar } from "./viewer-toolbar";
+
+function ViewerMessage({ title, message, docId }: { title: string; message: string; docId: string }) {
+  const openDialog = useLibraryActions((s) => s.openDialog);
+  const setActiveTab = useUi((s) => s.setActiveTab);
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 bg-canvas p-8 text-center">
+      <FileWarningIcon className="size-10 text-muted-foreground" />
+      <div className="space-y-1">
+        <h2 className="font-medium">{title}</h2>
+        <p className="max-w-md text-sm text-muted-foreground">{message}</p>
+      </div>
+      <div className="flex gap-2">
+        <Button variant="outline" onClick={() => setActiveTab(LIBRARY_TAB)}>
+          Back to library
+        </Button>
+        <Button
+          variant="ghost"
+          className="text-destructive"
+          onClick={() => {
+            setActiveTab(LIBRARY_TAB);
+            openDialog({ kind: "delete", ids: [docId] });
+          }}
+        >
+          Remove from library…
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const NO_PAGES: PageInfo[] = [];
+
+export function Viewer({ docId }: { docId: string }) {
+  const { data: docs } = useDocuments();
+  const doc = docs?.find((d) => d.id === docId);
+  const pdfState = usePdfDocument(doc);
+  const view = useDocView(docId);
+  const update = useViewerStore((s) => s.update);
+  const closeDocument = useUi((s) => s.closeDocument);
+  const isActive = useUi((s) => s.activeTab === docId);
+  const api = useRef<PagesViewApi>(null);
+  const [initial] = useState(() => ({ page: view.page, fraction: view.fraction }));
+  const [page, setPage] = useState(view.page);
+  const [effectiveZoom, setEffectiveZoom] = useState(view.zoom);
+  const saveTimer = useRef<number | undefined>(undefined);
+
+  // The document was deleted from the library: close its tab.
+  useEffect(() => {
+    if (docs && !doc) closeDocument(docId);
+  }, [docs, doc, docId, closeDocument]);
+
+  const onPositionChange = useCallback(
+    (p: number, fraction: number) => {
+      setPage(p);
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => update(docId, { page: p, fraction }), 250);
+    },
+    [docId, update],
+  );
+  useEffect(() => () => window.clearTimeout(saveTimer.current), []);
+
+  const setZoom = useCallback(
+    (zoom: number) => update(docId, { zoom: clampZoom(zoom), fit: null }),
+    [docId, update],
+  );
+  const setFit = useCallback((fit: Exclude<FitMode, null>) => update(docId, { fit }), [docId, update]);
+  const doZoomIn = useCallback(() => setZoom(zoomIn(effectiveZoom)), [setZoom, effectiveZoom]);
+  const doZoomOut = useCallback(() => setZoom(zoomOut(effectiveZoom)), [setZoom, effectiveZoom]);
+  const goToPage = useCallback((i: number) => api.current?.scrollToPage(i), []);
+
+  // Zoom shortcuts while this tab is active.
+  useEffect(() => {
+    if (!isActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      if (!mod || e.altKey) return;
+      if (e.key === "=" || e.key === "+") doZoomIn();
+      else if (e.key === "-" || e.key === "_") doZoomOut();
+      else if (e.key === "0") setFit("width");
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, doZoomIn, doZoomOut, setFit]);
+
+  // Give the page area keyboard focus once loaded (arrows / PageUp / PageDown scroll).
+  const ready = pdfState.status === "ready";
+  const annotations = useDocumentAnnotations(docId);
+  useAnnotationShortcuts(docId, isActive, ready ? pdfState.pages : NO_PAGES);
+  // Leaving the document drops the annotation selection.
+  useEffect(() => () => useAnnotationUi.getState().clear(), [docId]);
+  const renderOverlay = useCallback(
+    (index: number, info: PageInfo, zoom: number) => (
+      <AnnotationLayer docId={docId} pageIndex={index} info={info} zoom={zoom} />
+    ),
+    [docId],
+  );
+  useEffect(() => {
+    if (ready) api.current?.focus();
+  }, [ready]);
+
+  if (!doc) return null;
+  if (pdfState.status === "error")
+    return <ViewerMessage title={pdfState.title} message={pdfState.message} docId={docId} />;
+
+  const pageCount = ready ? pdfState.pages.length : doc.pageCount;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <ViewerToolbar
+        title={doc.displayName}
+        page={page}
+        pageCount={pageCount}
+        zoom={effectiveZoom}
+        fit={view.fit}
+        showThumbnails={view.showThumbnails}
+        onToggleThumbnails={() => update(docId, { showThumbnails: !view.showThumbnails })}
+        onGoToPage={goToPage}
+        onZoom={setZoom}
+        onZoomIn={doZoomIn}
+        onZoomOut={doZoomOut}
+        onFit={setFit}
+      >
+        {!annotations.loading && <AnnotationToolbar docId={docId} />}
+        <ExportMenu doc={doc} />
+      </ViewerToolbar>
+      <div className="flex min-h-0 flex-1">
+        {ready && view.showThumbnails && (
+          <div className="hidden sm:block">
+            <ThumbnailRail doc={doc} pages={pdfState.pages} current={page} onSelect={goToPage} />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          {ready ? (
+            <PagesView
+              apiRef={api}
+              pdf={pdfState.pdf}
+              pages={pdfState.pages}
+              zoom={view.zoom}
+              fit={view.fit}
+              initial={initial}
+              onZoomRequest={setZoom}
+              onEffectiveZoom={setEffectiveZoom}
+              onPositionChange={onPositionChange}
+              renderOverlay={renderOverlay}
+            />
+          ) : (
+            <div
+              className="flex h-full items-center justify-center gap-2 bg-canvas text-sm text-muted-foreground"
+              aria-busy
+            >
+              <Loader2Icon className="size-4 animate-spin" /> Opening {doc.displayName}…
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
