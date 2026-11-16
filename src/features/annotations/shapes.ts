@@ -175,6 +175,41 @@ export function placeText(payload: PayloadOf<"text">, box: PageBox, display: Rec
   return { ...payload, x, y, width: display.width };
 }
 
+export const MIN_FONT_SIZE = 4;
+export const MAX_FONT_SIZE = 144;
+
+export type CornerHandle = "nw" | "ne" | "se" | "sw";
+
+export const isCorner = (h: Handle): h is CornerHandle => h.length === 2;
+
+/**
+ * Scales a text box (font size and width together) from a corner drag, given the box's
+ * display rect at drag start and the display-space drag delta. The opposite corner stays
+ * fixed. Line breaks are preserved because width and font size scale by the same factor.
+ */
+export function scaleTextFromCorner(
+  payload: PayloadOf<"text">,
+  box: PageBox,
+  start: Rect,
+  handle: CornerHandle,
+  dx: number,
+  dy: number,
+): PayloadOf<"text"> {
+  const sx = handle.includes("w") ? -dx : dx;
+  const sy = handle.includes("n") ? -dy : dy;
+  const raw = (start.width + sx + start.height + sy) / (start.width + start.height);
+  const fontSize = Math.min(
+    MAX_FONT_SIZE,
+    Math.max(MIN_FONT_SIZE, Math.round(payload.fontSize * raw * 2) / 2),
+  );
+  const f = fontSize / payload.fontSize;
+  const width = start.width * f;
+  const height = start.height * f;
+  const x = handle.includes("w") ? start.x + start.width - width : start.x;
+  const y = handle.includes("n") ? start.y + start.height - height : start.y;
+  return placeText({ ...payload, fontSize }, box, { x, y, width, height });
+}
+
 export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 export const HANDLES: readonly Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 

@@ -3,7 +3,17 @@ import { describe, expect, it } from "vitest";
 import type { AnnotationPayload } from "@/lib/api";
 
 import { displayToUser, userToDisplay, type PageBox } from "./geometry";
-import { displayBounds, displayDeltaToUser, dragHandle, hitTest, translate } from "./shapes";
+import {
+  displayBounds,
+  displayDeltaToUser,
+  dragHandle,
+  hitTest,
+  MIN_FONT_SIZE,
+  scaleTextFromCorner,
+  textDisplayRect,
+  translate,
+  type PayloadOf,
+} from "./shapes";
 
 const box0: PageBox = { view: [0, 0, 600, 800], rotation: 0 };
 const box90: PageBox = { view: [0, 0, 600, 800], rotation: 90 };
@@ -83,5 +93,42 @@ describe("dragHandle", () => {
     expect(dragHandle(r, "nw", 10, 5)).toEqual({ x: 20, y: 15, width: 90, height: 45 });
     expect(dragHandle(r, "w", 500, 0).width).toBe(4);
     expect(dragHandle(r, "n", 0, 0)).toEqual(r);
+  });
+});
+
+describe("scaleTextFromCorner", () => {
+  const text: PayloadOf<"text"> = {
+    kind: "text",
+    x: 100,
+    y: 700,
+    width: 120,
+    height: 30,
+    text: "hi",
+    fontSize: 12,
+    color: "#000",
+    lines: ["hi"],
+    rotation: 0,
+  };
+  const start = textDisplayRect(box0, text);
+
+  it("shrinks from the bottom-right corner, keeping the top-left fixed", () => {
+    const next = scaleTextFromCorner(text, box0, start, "se", -start.width / 2, -start.height / 2);
+    expect(next.fontSize).toBe(6);
+    expect(next.width).toBeCloseTo(60);
+    const r = textDisplayRect(box0, next);
+    expect(r.x).toBeCloseTo(start.x);
+    expect(r.y).toBeCloseTo(start.y);
+  });
+
+  it("shrinks from the top-left corner, keeping the right edge fixed", () => {
+    const next = scaleTextFromCorner(text, box0, start, "nw", start.width / 2, start.height / 2);
+    expect(next.fontSize).toBe(6);
+    const r = textDisplayRect(box0, next);
+    expect(r.x + next.width).toBeCloseTo(start.x + start.width);
+  });
+
+  it("clamps to the minimum font size", () => {
+    const next = scaleTextFromCorner(text, box0, start, "se", -1000, -1000);
+    expect(next.fontSize).toBe(MIN_FONT_SIZE);
   });
 });

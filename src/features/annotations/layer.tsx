@@ -27,8 +27,10 @@ import {
   HANDLES,
   handlePosition,
   hitTest,
+  isCorner,
   placeText,
   resizeShape,
+  scaleTextFromCorner,
   textDisplayRect,
   translate,
   type Handle,
@@ -293,6 +295,11 @@ export const AnnotationLayer = memo(function AnnotationLayer({
       const payload = g.original.payload;
       let next: AnnotationPayload = payload;
       if (payload.kind === "rect" || payload.kind === "ellipse") next = resizeShape(payload, box, rect);
+      else if (payload.kind === "text" && isCorner(g.handle))
+        // Corners scale the text (font size + width); sides only change the wrap width.
+        next = relayoutText(
+          scaleTextFromCorner(payload, box, g.rect, g.handle, cx - g.start[0], cy - g.start[1]),
+        );
       else if (payload.kind === "text")
         next = relayoutText(
           placeText(payload, box, { ...rect, width: Math.max(MIN_TEXT_WIDTH, rect.width) }),
@@ -461,7 +468,7 @@ export const AnnotationLayer = memo(function AnnotationLayer({
                     })
                   : selectedOnPage.length === 1 &&
                       (p.kind === "rect" || p.kind === "ellipse" || p.kind === "text")
-                    ? (p.kind === "text" ? (["w", "e"] as Handle[]) : HANDLES).map((h) => {
+                    ? (p.kind === "text" ? (["nw", "ne", "se", "sw", "w", "e"] as Handle[]) : HANDLES).map((h) => {
                         const r = p.kind === "text" ? textDisplayRect(box, p) : userRectToDisplay(box, p);
                         const [hx, hy] = handlePosition(r, h);
                         return (
