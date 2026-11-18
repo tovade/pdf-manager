@@ -14,7 +14,7 @@ pub type StrokePoint = [f64; 3];
 /// Exports an `f64` field as a plain TS `number`. specta renders floats as `number | null`
 /// (serde writes NaN/Infinity as null), but ours are always finite: JSON can't carry NaN,
 /// and `null` fails to deserialize into `f64`, so non-finite values are rejected on input.
-type TsNumber = i32;
+pub(crate) type TsNumber = i32;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(
@@ -197,6 +197,79 @@ pub fn upsert(conn: &mut Connection, document_id: &str, items: &[Annotation]) ->
     }
     tx.commit()?;
     Ok(())
+}
+
+/// An annotation row exactly as stored, with the payload left as JSON text. Backups use this
+/// so they never drop rows this version can't parse.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RawAnnotation {
+    pub id: String,
+    pub document_id: String,
+    pub page_index: i64,
+    pub kind: String,
+    pub z_index: i64,
+    pub payload: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn row_to_raw(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawAnnotation> {
+    Ok(RawAnnotation {
+        id: r.get(0)?,
+        document_id: r.get(1)?,
+        page_index: r.get(2)?,
+        kind: r.get(3)?,
+        z_index: r.get(4)?,
+        payload: r.get(5)?,
+        created_at: r.get(6)?,
+        updated_at: r.get(7)?,
+    })
+}
+
+const RAW_COLUMNS: &str =
+    "id, document_id, page_index, kind, z_index, payload, created_at, updated_at";
+
+pub fn list_all_raw(conn: &Connection) -> AppResult<Vec<RawAnnotation>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {RAW_COLUMNS} FROM annotations ORDER BY document_id, page_index, z_index, created_at"
+    ))?;
+    let rows = stmt.query_map([], row_to_raw)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn list_raw_for_document(
+    conn: &Connection,
+    document_id: &str,
+) -> AppResult<Vec<RawAnnotation>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {RAW_COLUMNS} FROM annotations WHERE document_id = ?1 ORDER BY page_index, z_index, created_at"
+    ))?;
+    let rows = stmt.query_map([document_id], row_to_raw)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Inserts the row unless an annotation with the same id already exists (local edits win).
+/// Returns whether it was inserted.
+pub fn insert_raw_if_absent(conn: &Connection, a: &RawAnnotation) -> AppResult<bool> {
+    if a.page_index < 0 {
+        return Err(AppError::Internal("negative page index".into()));
+    }
+    let changed = conn.execute(
+        "INSERT OR IGNORE INTO annotations (id, document_id, page_index, kind, z_index, payload, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            a.id,
+            a.document_id,
+            a.page_index,
+            a.kind,
+            a.z_index,
+            a.payload,
+            a.created_at,
+            a.updated_at
+        ],
+    )?;
+    Ok(changed > 0)
 }
 
 pub fn delete(conn: &mut Connection, document_id: &str, ids: &[String]) -> AppResult<()> {

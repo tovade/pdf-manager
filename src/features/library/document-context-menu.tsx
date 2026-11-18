@@ -5,8 +5,11 @@ import {
   FileDownIcon,
   FolderOpenIcon,
   InboxIcon,
+  LayoutGridIcon,
+  MergeIcon,
   PencilIcon,
   PlusIcon,
+  ScanTextIcon,
   SquareDashedMousePointerIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -31,7 +34,9 @@ import { renameSelection, useLibraryActions } from "@/stores/library-actions";
 import { isMac, useSelection } from "@/stores/selection";
 
 import { categoryIcon } from "./category-style";
+import { makeSearchable } from "./ocr";
 import { useImport } from "./import";
+import { openOrganizer } from "@/features/organizer/store";
 import { exportCopy } from "@/features/viewer/export";
 
 import { openDocuments } from "./open";
@@ -143,6 +148,20 @@ export function DocumentContextMenu({
               <ContextMenuShortcut>F2</ContextMenuShortcut>
             </ContextMenuItem>
             <MoveToSubmenu docs={targets} />
+            {single ? (
+              <ContextMenuItem disabled={single.missing} onSelect={() => openOrganizer([single.id])}>
+                <LayoutGridIcon /> Organize pages…
+              </ContextMenuItem>
+            ) : (
+              <ContextMenuItem disabled={targets.some((d) => d.missing)} onSelect={() => openOrganizer(ids)}>
+                <MergeIcon /> Merge {targets.length} PDFs…
+              </ContextMenuItem>
+            )}
+            {single && (
+              <ContextMenuItem disabled={single.missing} onSelect={() => void makeSearchable(single)}>
+                <ScanTextIcon /> Make searchable (OCR)
+              </ContextMenuItem>
+            )}
             {single && (
               <ContextMenuItem disabled={single.missing} onSelect={() => void exportCopy(single)}>
                 <FileDownIcon /> Export with annotations…

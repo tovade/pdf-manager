@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { emitEdit } from "@/features/history/events";
 import type { Annotation } from "@/lib/api";
 
 import * as history from "./history";
@@ -19,6 +20,8 @@ interface AnnotationStore {
   commit: (docId: string, command: Command) => void;
   undo: (docId: string) => void;
   redo: (docId: string) => void;
+  /** Drops the redo stack (a newer edit happened elsewhere, e.g. in a form field). */
+  clearRedo: (docId: string) => void;
   setStatus: (docId: string, status: SaveStatus) => void;
   markSaved: (docId: string, snapshot: ReadonlyMap<string, Annotation | null>) => void;
   /** Drops a document's annotations from memory (after it's deleted from the library). */
@@ -41,15 +44,20 @@ function update(
 const edited = (doc: DocEntry, next: DocAnnotations): DocEntry =>
   next === doc ? doc : { ...next, status: next.dirty.size ? "pending" : doc.status };
 
-export const useAnnotationStore = create<AnnotationStore>()((set) => ({
+export const useAnnotationStore = create<AnnotationStore>()((set, get) => ({
   docs: {},
   load: (docId, items) =>
     set((s) =>
       s.docs[docId] ? {} : { docs: { ...s.docs, [docId]: { ...history.emptyDoc(items), status: "saved" } } },
     ),
-  commit: (docId, command) => update(set, docId, (d) => edited(d, history.commit(d, command))),
+  commit: (docId, command) => {
+    const before = get().docs[docId];
+    update(set, docId, (d) => edited(d, history.commit(d, command)));
+    if (get().docs[docId] !== before) emitEdit(docId, "annotations");
+  },
   undo: (docId) => update(set, docId, (d) => edited(d, history.undo(d))),
   redo: (docId) => update(set, docId, (d) => edited(d, history.redo(d))),
+  clearRedo: (docId) => update(set, docId, (d) => (d.redo.length ? { ...d, redo: [] } : d)),
   setStatus: (docId, status) => update(set, docId, (d) => (d.status === status ? d : { ...d, status })),
   markSaved: (docId, snapshot) =>
     update(set, docId, (d) => {

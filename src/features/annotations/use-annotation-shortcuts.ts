@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import type { PageInfo } from "@/features/viewer/pdf";
+import { redoDoc, undoDoc } from "@/features/history/timeline";
 import { isMac } from "@/stores/selection";
 
 import { displayDeltaToUser, translate } from "./shapes";
@@ -33,14 +34,15 @@ export function useAnnotationShortcuts(docId: string, active: boolean, pages: re
 
       if (mod && key === "z") {
         e.preventDefault();
-        if (e.shiftKey) store.redo(docId);
-        else store.undo(docId);
+        // Undo/redo cover annotations and form values in one timeline.
+        if (e.shiftKey) redoDoc(docId);
+        else undoDoc(docId);
         ui.clear();
         return;
       }
       if (mod && key === "y" && !isMac) {
         e.preventDefault();
-        store.redo(docId);
+        redoDoc(docId);
         ui.clear();
         return;
       }

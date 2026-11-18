@@ -8,6 +8,7 @@ import { useImport } from "@/features/library/import";
 import { LibraryView } from "@/features/library/library-view";
 import { useOsFileDrop } from "@/features/library/os-drop";
 import { SidebarResizer } from "@/features/library/sidebar-resizer";
+import { OrganizerDialog } from "@/features/organizer/organizer-dialog";
 import { TabStrip } from "@/features/viewer/tab-strip";
 import { LIBRARY_TAB, useUi } from "@/stores/ui";
 
@@ -51,6 +52,7 @@ export default function App() {
           </div>
         </SidebarInset>
       </SidebarProvider>
+      <OrganizerDialog />
     </LibraryDnd>
   );
 }

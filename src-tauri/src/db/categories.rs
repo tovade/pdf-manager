@@ -120,6 +120,24 @@ pub fn create(conn: &Connection, input: CategoryInput) -> AppResult<Category> {
     get(conn, &id)
 }
 
+/// Recreates a category from a backup, keeping its id (so a later restore matches it by id),
+/// appended after the existing categories.
+pub fn insert_restored(conn: &Connection, category: &Category) -> AppResult<Category> {
+    let name = validate_category_name(&category.name)?;
+    ensure_unique_name(conn, &name, None)?;
+    let color = validate_color(category.color.clone()).unwrap_or(None);
+    let sort_order: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories",
+        [],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO categories (id, name, color, icon, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![category.id, name, color, category.icon, sort_order, now_ms()],
+    )?;
+    get(conn, &category.id)
+}
+
 pub fn update(conn: &Connection, id: &str, input: CategoryInput) -> AppResult<Category> {
     let name = validate_category_name(&input.name)?;
     ensure_unique_name(conn, &name, Some(id))?;

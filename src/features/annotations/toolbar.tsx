@@ -23,6 +23,7 @@ import { Slider } from "@/components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Annotation, AnnotationPayload } from "@/lib/api";
+import { redoDoc, undoDoc, useDocHistory } from "@/features/history/timeline";
 import { cn } from "@/lib/utils";
 import { isMac } from "@/stores/selection";
 
@@ -36,6 +37,8 @@ import {
   type SaveStatus,
   type Tool,
 } from "./store";
+import { FontSizeBox } from "./font-size-box";
+import { relayoutText } from "./text-layout";
 
 const MOD = isMac ? "⌘" : "Ctrl+";
 
@@ -50,8 +53,6 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: LucideIcon }[] = [
   { tool: "arrow", label: "Arrow", key: "A", icon: ArrowUpRightIcon },
   { tool: "eraser", label: "Eraser", key: "E", icon: EraserIcon },
 ];
-
-const FONT_SIZES = [10, 12, 14, 18, 24, 32, 48];
 
 /** Which settings the style popover edits for a tool (or the selected item's kind). */
 function styleFields(kind: Tool | AnnotationPayload["kind"]) {
@@ -117,9 +118,10 @@ function StatusIndicator({ status }: { status: SaveStatus | undefined }) {
 export function AnnotationToolbar({ docId }: { docId: string }) {
   const settings = useToolStore();
   const status = useAnnotationStore((s) => s.docs[docId]?.status);
-  const canUndo = useAnnotationStore((s) => (s.docs[docId]?.undo.length ?? 0) > 0);
-  const canRedo = useAnnotationStore((s) => (s.docs[docId]?.redo.length ?? 0) > 0);
-  const { undo, redo, commit } = useAnnotationStore.getState();
+  const canUndo = useDocHistory((s) => (s.docs[docId]?.undo.length ?? 0) > 0);
+  const canRedo = useDocHistory((s) => (s.docs[docId]?.redo.length ?? 0) > 0);
+  const { commit } = useAnnotationStore.getState();
+  const [undo, redo] = [undoDoc, redoDoc];
   const selectedIds = useAnnotationUi((s) => (s.docId === docId ? s.selected : NO_SELECTION));
   const items = useAnnotationStore((s) => s.docs[docId]?.items);
   const selection = selectedIds.flatMap((id) => (items?.[id] ? [items[id]] : []));
@@ -143,6 +145,26 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
         docId,
         selection.map((a) => ({ id: a.id, before: a, after: withColor(a, color) })),
       );
+  };
+
+  // Font size: the selected text boxes' shared size (null if mixed), else the default for new boxes.
+  const selectedTexts = selection.filter((a) => a.payload.kind === "text");
+  const textSizes = new Set(selectedTexts.map((a) => (a.payload.kind === "text" ? a.payload.fontSize : 0)));
+  const fontSizeValue = selectedTexts.length
+    ? textSizes.size === 1
+      ? ([...textSizes][0] ?? null)
+      : null
+    : settings.fontSize;
+
+  const setFontSize = (fontSize: number) => {
+    // Also the remembered size for the next new text box.
+    settings.set({ fontSize });
+    const changed = selectedTexts.flatMap((a) =>
+      a.payload.kind === "text" && a.payload.fontSize !== fontSize
+        ? [{ id: a.id, before: a, after: { ...a, payload: relayoutText({ ...a.payload, fontSize }) } }]
+        : [],
+    );
+    if (changed.length) commit(docId, changed);
   };
 
   return (
@@ -250,29 +272,11 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
                 Fill (translucent)
               </label>
             )}
-            {styleKind === "text" && (
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-muted-foreground">Font size</p>
-                <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Font size">
-                  {FONT_SIZES.map((size) => (
-                    <Button
-                      key={size}
-                      role="radio"
-                      aria-checked={settings.fontSize === size}
-                      variant={settings.fontSize === size ? "secondary" : "ghost"}
-                      size="xs"
-                      className="tabular-nums"
-                      onClick={() => settings.set({ fontSize: size })}
-                    >
-                      {size}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
           </PopoverContent>
         </Popover>
       )}
+
+      {styleKind === "text" && <FontSizeBox value={fontSizeValue} onChange={setFontSize} />}
 
       <Separator orientation="vertical" className="mx-1 h-5" />
       <Tooltip>

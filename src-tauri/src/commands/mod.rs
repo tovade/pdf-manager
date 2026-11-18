@@ -2,9 +2,13 @@
 //! async runtime) never waits on disk, SQLite or PDFium.
 
 pub mod annotations;
+pub mod backup;
 pub mod categories;
 pub mod documents;
 pub mod export;
+pub mod forms;
+pub mod ocr;
+pub mod organize;
 
 use std::sync::Arc;
 

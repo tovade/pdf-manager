@@ -31,7 +31,38 @@ export const commands = {
 	listAnnotations: (documentId: string, options?: InvokeOptions) => __TAURI_INVOKE<Annotation[]>("list_annotations", { documentId }, options),
 	/**  Autosave entry point: applies a batch of upserts and deletes for one document. */
 	saveAnnotations: (documentId: string, upserts: Annotation[], deletes: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("save_annotations", { documentId, upserts, deletes }, options),
-	exportDocument: (id: string, mode: ExportMode, options?: InvokeOptions) => __TAURI_INVOKE<ExportResult>("export_document", { id, mode }, options),
+	/**
+	 *  Exports the document with its annotations, and form values filled in. Form fields are
+	 *  flattened into the page unless `fillable_forms` is set, in which case they stay
+	 *  editable in the copy.
+	 */
+	exportDocument: (id: string, mode: ExportMode, fillableForms: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExportResult>("export_document", { id, mode, fillableForms }, options),
+	/**  Writes every PDF, category and annotation to `dest` (a `.pdfshelf-backup` file). */
+	createBackup: (dest: string, onProgress: Channel<BackupProgress>, options?: InvokeOptions) => __TAURI_INVOKE<BackupReport>("create_backup", { dest, onProgress }, options),
+	/**
+	 *  Merges a backup into the library: adds missing PDFs, categories and annotations.
+	 *  Nothing already in the library is changed or removed.
+	 */
+	restoreBackup: (src: string, onProgress: Channel<BackupProgress>, options?: InvokeOptions) => __TAURI_INVOKE<RestoreSummary>("restore_backup", { src, onProgress }, options),
+	/**
+	 *  Saves the given pages (from one or more documents) as a new library document.
+	 *  The source documents are only removed if `deleteSources` is set.
+	 */
+	composeDocument: (request: ComposeRequest, options?: InvokeOptions) => __TAURI_INVOKE<ComposeResult>("compose_document", { request }, options),
+	listFormValues: (documentId: string, options?: InvokeOptions) => __TAURI_INVOKE<FormFieldValue[]>("list_form_values", { documentId }, options),
+	/**
+	 *  Replaces the document's saved form values (fields not listed are reset to the PDF's own
+	 *  values).
+	 */
+	saveFormValues: (documentId: string, values: FormFieldValue[], options?: InvokeOptions) => __TAURI_INVOKE<null>("save_form_values", { documentId, values }, options),
+	/**
+	 *  Recognizes the text of a scanned PDF and saves a searchable copy next to it, with the
+	 *  original's annotations and form values. Pages that already have text are left alone
+	 *  unless `force` is set.
+	 */
+	makeSearchable: (id: string, force: boolean, onProgress: Channel<OcrProgress>, options?: InvokeOptions) => __TAURI_INVOKE<OcrResult>("make_searchable", { id, force, onProgress }, options),
+	/**  Stops a running recognition after the current page. */
+	cancelOcr: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_ocr", undefined, options),
 };
 
 /* Types */
@@ -57,7 +88,28 @@ outline?: ([number, number])[] } | { kind: "highlighter"; points: ([number, numb
 /**  Page rotation (degrees) at creation time, so the text reads upright. */
 rotation: number } | { kind: "rect"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "ellipse"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "line"; x1: number; y1: number; x2: number; y2: number; color: string; width: number } | { kind: "arrow"; x1: number; y1: number; x2: number; y2: number; color: string; width: number };
 
-export type AppError = { kind: "io"; message: string } | { kind: "database"; message: string } | { kind: "notFound"; message: string } | { kind: "invalidName"; message: string } | { kind: "nameConflict"; message: string } | { kind: "invalidPdf"; message: string } | { kind: "passwordProtected"; message: string } | { kind: "fileMissing"; message: string } | { kind: "fileInUse"; message: string } | { kind: "pdf"; message: string } | { kind: "internal"; message: string };
+export type AppError = { kind: "io"; message: string } | { kind: "database"; message: string } | { kind: "notFound"; message: string } | { kind: "invalidName"; message: string } | { kind: "nameConflict"; message: string } | { kind: "invalidPdf"; message: string } | { kind: "passwordProtected"; message: string } | { kind: "fileMissing"; message: string } | { kind: "fileInUse"; message: string } | { kind: "pdf"; message: string } | { kind: "invalidBackup"; message: string } | { kind: "ocrUnavailable"; message: string } | { kind: "cancelled"; message: string } | { kind: "internal"; message: string };
+
+/**  Something that couldn't be backed up or restored (the rest still was). */
+export type BackupIssue = {
+	name: string,
+	error: AppError,
+};
+
+export type BackupProgress = {
+	done: number,
+	total: number,
+	name: string,
+};
+
+export type BackupReport = {
+	path: string,
+	documents: number,
+	categories: number,
+	annotations: number,
+	sizeBytes: number,
+	skipped: BackupIssue[],
+};
 
 export type Category = {
 	id: string,
@@ -71,6 +123,23 @@ export type CategoryInput = {
 	name: string,
 	color: string | null,
 	icon: string | null,
+};
+
+export type ComposeRequest = {
+	pages: PageSpec[],
+	/**  Display name for the new document (a free variant is picked if it's taken). */
+	name: string,
+	categoryId: string | null,
+	/**  Delete the source documents after the new one is saved. */
+	deleteSources: boolean,
+};
+
+export type ComposeResult = {
+	document: Document,
+	/**  An identical PDF was already in the library, so nothing new was created. */
+	alreadyExisted: boolean,
+	deletedIds: string[],
+	notDeleted: NotDeleted[],
 };
 
 /**  Document as seen by the frontend. */
@@ -106,6 +175,40 @@ export type ExportResult = {
 	alreadyExisted: boolean,
 };
 
+export type FormFieldValue = {
+	fieldName: string,
+	value: FormValue,
+	/**  The value as displayed when the field has a format (e.g. "$1,234.50"). */
+	display?: string | null,
+	/**  Fallback drawing, used on export only for fields PDFium can't fill (and signatures). */
+	widgets: FormWidget[],
+};
+
+export type FormValue = { kind: "text"; value: string } | { kind: "checkbox"; checked: boolean } | 
+/**  The export value of the selected button, or none selected. */
+{ kind: "radio"; selected: string | null } | 
+/**
+ *  Export values of the selected options (one for a combo box), and their positions in
+ *  the field's option list (used to select them with PDFium on export).
+ */
+{ kind: "choice"; selected: string[]; indices?: number[] } | 
+/**
+ *  A drawn signature (visual only, not a certified digital signature): pen strokes as
+ *  `[x, y, pressure]` with x/y from 0 to 1 across the field as displayed (y down).
+ */
+{ kind: "signature"; strokes: (([number, number, number])[])[] };
+
+/**  One on-page appearance of a field (a field can have several, even on other pages). */
+export type FormWidget = {
+	pageIndex: number,
+	/**
+	 *  The widget's rectangle in user space: `[x0, y0, x1, y1]`. On export the PDF's own
+	 *  widget at this spot is removed and `drawing` takes its place.
+	 */
+	rect: [number, number, number, number],
+	drawing: AnnotationPayload[],
+};
+
 export type ImportDuplicate = {
 	fileName: string,
 	existing: Document,
@@ -128,7 +231,50 @@ export type ImportReport = {
 	failed: ImportFailure[],
 };
 
+export type NotDeleted = {
+	name: string,
+	error: AppError,
+};
+
+export type OcrProgress = {
+	done: number,
+	total: number,
+};
+
+export type OcrResult = {
+	/**  The new searchable document (none if every page already had text). */
+	document: Document | null,
+	/**  An identical searchable copy was already in the library. */
+	alreadyExisted: boolean,
+	pagesRecognized: number,
+	pagesSkipped: number,
+	words: number,
+};
+
+/**
+ *  One page of the new document: page `page_index` of `document_id`, turned clockwise by
+ *  `rotate` degrees (a multiple of 90) on top of its current rotation.
+ */
+export type PageSpec = {
+	documentId: string,
+	pageIndex: number,
+	rotate: number,
+};
+
 export type RenameItem = {
 	id: string,
 	name: string,
+};
+
+export type RestoreSummary = {
+	imported: number,
+	duplicates: number,
+	categoriesCreated: number,
+	annotationsAdded: number,
+	failed: BackupIssue[],
+	/**
+	 *  Documents that were already in the library but received annotations or form values
+	 *  from the backup (the UI reloads them).
+	 */
+	updatedDocumentIds: string[],
 };

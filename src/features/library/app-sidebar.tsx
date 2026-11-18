@@ -35,6 +35,7 @@ import { useUi, type LibraryView } from "@/stores/ui";
 
 import logoUrl from "../../../assets/logo.svg?url";
 
+import { BackupMenu } from "./backup-menu";
 import { CategoryDialog } from "./category-dialog";
 import { CategoryItem, DroppableViewItem, type CategoryActions } from "./category-item";
 import { categoryIcon } from "./category-style";
@@ -182,8 +183,11 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="px-4 py-3 text-xs text-muted-foreground">
-        {pluralize(counts.all, "PDF")} · {formatBytes(counts.bytes)}
+      <SidebarFooter className="flex-row items-center justify-between py-2 pr-2 pl-4 text-xs text-muted-foreground">
+        <span>
+          {pluralize(counts.all, "PDF")} · {formatBytes(counts.bytes)}
+        </span>
+        <BackupMenu />
       </SidebarFooter>
 
       <CategoryDialog

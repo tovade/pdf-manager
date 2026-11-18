@@ -12,8 +12,17 @@ use std::time::Duration;
 
 use pdfium_render::prelude::*;
 
+use super::compose::ComposePage;
+use super::form_fill::FormFill;
+use super::ocr_layer::{OcrImage, OcrPage};
 use crate::db::annotations::Annotation;
+use crate::db::forms::FormWidget;
 use crate::error::{AppError, AppResult};
+use std::collections::HashMap;
+
+/// A character and its box `[left, bottom, right, top]` in points (tests).
+#[cfg(test)]
+pub type CharBox = (char, [f32; 4]);
 
 const IDLE_CLOSE: Duration = Duration::from_secs(4);
 
@@ -37,10 +46,60 @@ enum Job {
         source: PathBuf,
         dest: PathBuf,
         annotations: Vec<Annotation>,
+        forms: Vec<FormWidget>,
         reply: mpsc::Sender<AppResult<()>>,
+    },
+    #[cfg(test)]
+    Compose {
+        pages: Vec<ComposePage>,
+        dest: PathBuf,
+        reply: mpsc::Sender<AppResult<()>>,
+    },
+    Organize {
+        pages: Vec<ComposePage>,
+        fills: HashMap<PathBuf, Vec<FormFill>>,
+        tmp_dir: PathBuf,
+        dest: PathBuf,
+        reply: mpsc::Sender<AppResult<bool>>,
+    },
+    RenderForOcr {
+        path: PathBuf,
+        page: u32,
+        force: bool,
+        reply: mpsc::Sender<AppResult<Option<OcrImage>>>,
+    },
+    AddTextLayer {
+        source: PathBuf,
+        dest: PathBuf,
+        pages: Vec<OcrPage>,
+        reply: mpsc::Sender<AppResult<()>>,
+    },
+    FillForm {
+        source: PathBuf,
+        dest: PathBuf,
+        fills: Vec<FormFill>,
+        flatten: bool,
+        reply: mpsc::Sender<AppResult<Option<Vec<String>>>>,
     },
     Release {
         reply: mpsc::Sender<()>,
+    },
+    #[cfg(test)]
+    FieldValues {
+        path: PathBuf,
+        reply: mpsc::Sender<AppResult<Vec<(String, String)>>>,
+    },
+    #[cfg(test)]
+    CharBoxes {
+        path: PathBuf,
+        page: u32,
+        reply: mpsc::Sender<AppResult<Vec<CharBox>>>,
+    },
+    #[cfg(test)]
+    Rasterize {
+        source: PathBuf,
+        dest: PathBuf,
+        reply: mpsc::Sender<AppResult<()>>,
     },
     #[cfg(test)]
     Text {
@@ -95,11 +154,85 @@ impl PdfWorker {
         source: &Path,
         dest: &Path,
         annotations: Vec<Annotation>,
+        forms: Vec<FormWidget>,
     ) -> AppResult<()> {
         self.call(|reply| Job::Export {
             source: source.to_path_buf(),
             dest: dest.to_path_buf(),
             annotations,
+            forms,
+            reply,
+        })
+    }
+
+    /// Renders a page for text recognition; `None` if it already has text (unless `force`).
+    pub fn render_for_ocr(
+        &self,
+        path: &Path,
+        page: u32,
+        force: bool,
+    ) -> AppResult<Option<OcrImage>> {
+        self.call(|reply| Job::RenderForOcr {
+            path: path.to_path_buf(),
+            page,
+            force,
+            reply,
+        })
+    }
+
+    /// Writes a copy of `source` with recognized words added as invisible text.
+    pub fn add_text_layer(&self, source: &Path, dest: &Path, pages: Vec<OcrPage>) -> AppResult<()> {
+        self.call(|reply| Job::AddTextLayer {
+            source: source.to_path_buf(),
+            dest: dest.to_path_buf(),
+            pages,
+            reply,
+        })
+    }
+
+    /// Writes a copy of `source` with form values filled in by PDFium's form engine,
+    /// optionally flattened. Returns the names of fields it couldn't fill, or `None` (and
+    /// writes nothing) if the PDF has no form.
+    pub fn fill_form(
+        &self,
+        source: &Path,
+        dest: &Path,
+        fills: Vec<FormFill>,
+        flatten: bool,
+    ) -> AppResult<Option<Vec<String>>> {
+        self.call(|reply| Job::FillForm {
+            source: source.to_path_buf(),
+            dest: dest.to_path_buf(),
+            fills,
+            flatten,
+            reply,
+        })
+    }
+
+    /// Organizes pages into `dest`, keeping the first source's form when it has one (see
+    /// `rearrange.rs`). Returns true if that form was kept.
+    pub fn organize(
+        &self,
+        pages: Vec<ComposePage>,
+        fills: HashMap<PathBuf, Vec<FormFill>>,
+        tmp_dir: &Path,
+        dest: &Path,
+    ) -> AppResult<bool> {
+        self.call(|reply| Job::Organize {
+            pages,
+            fills,
+            tmp_dir: tmp_dir.to_path_buf(),
+            dest: dest.to_path_buf(),
+            reply,
+        })
+    }
+
+    /// Writes a new PDF made of the given pages (tests; the app uses `organize`).
+    #[cfg(test)]
+    pub fn compose(&self, pages: Vec<ComposePage>, dest: &Path) -> AppResult<()> {
+        self.call(|reply| Job::Compose {
+            pages,
+            dest: dest.to_path_buf(),
             reply,
         })
     }
@@ -107,6 +240,33 @@ impl PdfWorker {
 
 #[cfg(test)]
 impl PdfWorker {
+    /// (field name, value) of every form widget, read with pdfium-render (tests): text and
+    /// combo values, "on"/"off" for checkboxes, the group value for radio buttons.
+    pub fn field_values(&self, path: &Path) -> AppResult<Vec<(String, String)>> {
+        self.call(|reply| Job::FieldValues {
+            path: path.to_path_buf(),
+            reply,
+        })
+    }
+
+    /// Each character of a page's text with its box `[left, bottom, right, top]` (points).
+    pub fn char_boxes(&self, path: &Path, page: u32) -> AppResult<Vec<CharBox>> {
+        self.call(|reply| Job::CharBoxes {
+            path: path.to_path_buf(),
+            page,
+            reply,
+        })
+    }
+
+    /// An image-only copy of `source`, like a scanned document.
+    pub fn rasterize(&self, source: &Path, dest: &Path) -> AppResult<()> {
+        self.call(|reply| Job::Rasterize {
+            source: source.to_path_buf(),
+            dest: dest.to_path_buf(),
+            reply,
+        })
+    }
+
     /// Extracted text of a page (tests: proves exported text is real text).
     pub fn page_text(&self, path: &Path, page: u32) -> AppResult<String> {
         self.call(|reply| Job::Text {
@@ -174,6 +334,18 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                     Job::Probe { reply, .. } => drop(reply.send(Err(err()))),
                     Job::Thumbnail { reply, .. } => drop(reply.send(Err(err()))),
                     Job::Export { reply, .. } => drop(reply.send(Err(err()))),
+                    #[cfg(test)]
+                    Job::Compose { reply, .. } => drop(reply.send(Err(err()))),
+                    Job::FillForm { reply, .. } => drop(reply.send(Err(err()))),
+                    Job::Organize { reply, .. } => drop(reply.send(Err(err()))),
+                    Job::RenderForOcr { reply, .. } => drop(reply.send(Err(err()))),
+                    Job::AddTextLayer { reply, .. } => drop(reply.send(Err(err()))),
+                    #[cfg(test)]
+                    Job::Rasterize { reply, .. } => drop(reply.send(Err(err()))),
+                    #[cfg(test)]
+                    Job::CharBoxes { reply, .. } => drop(reply.send(Err(err()))),
+                    #[cfg(test)]
+                    Job::FieldValues { reply, .. } => drop(reply.send(Err(err()))),
                     Job::Release { reply } => drop(reply.send(())),
                     #[cfg(test)]
                     Job::Text { reply, .. } => drop(reply.send(Err(err()))),
@@ -248,14 +420,151 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 source,
                 dest,
                 annotations,
+                forms,
                 reply,
             } => {
                 // Exports load their own (mutable) copy.
                 if cache.as_ref().is_some_and(|(p, _)| p == &source) {
                     cache = None;
                 }
-                let result = super::export::export(pdfium, &source, &dest, &annotations);
+                let result = super::export::export(pdfium, &source, &dest, &annotations, &forms);
                 let _ = reply.send(result);
+            }
+            Job::RenderForOcr {
+                path,
+                page,
+                force,
+                reply,
+            } => {
+                if cache.as_ref().is_none_or(|(p, _)| p != &path) {
+                    cache = None;
+                    match pdfium.load_pdf_from_file(&path, None) {
+                        Ok(doc) => cache = Some((path.clone(), doc)),
+                        Err(e) => {
+                            let _ = reply.send(Err(map_load_error(e)));
+                            continue;
+                        }
+                    }
+                }
+                let (_, doc) = cache.as_ref().expect("cache populated above");
+                let _ = reply.send(super::ocr_layer::render_page(doc, page, force));
+            }
+            Job::AddTextLayer {
+                source,
+                dest,
+                pages,
+                reply,
+            } => {
+                let _ = reply.send(super::ocr_layer::add_text_layer(
+                    pdfium, &source, &dest, &pages,
+                ));
+            }
+            #[cfg(test)]
+            Job::FieldValues { path, reply } => {
+                let result = pdfium
+                    .load_pdf_from_file(&path, None)
+                    .map_err(map_load_error)
+                    .map(|doc| {
+                        let mut out = Vec::new();
+                        for page in doc.pages().iter() {
+                            for annotation in page.annotations().iter() {
+                                let Some(field) = annotation.as_form_field() else {
+                                    continue;
+                                };
+                                let name = field.name().unwrap_or_default();
+                                let value = match field {
+                                    PdfFormField::Text(f) => f.value().unwrap_or_default(),
+                                    PdfFormField::Checkbox(f) => if f.is_checked().unwrap_or(false)
+                                    {
+                                        "on"
+                                    } else {
+                                        "off"
+                                    }
+                                    .into(),
+                                    PdfFormField::RadioButton(f) => {
+                                        f.group_value().unwrap_or_default()
+                                    }
+                                    PdfFormField::ComboBox(f) => f.value().unwrap_or_default(),
+                                    _ => continue,
+                                };
+                                out.push((name, value));
+                            }
+                        }
+                        out
+                    });
+                let _ = reply.send(result);
+            }
+            #[cfg(test)]
+            Job::CharBoxes { path, page, reply } => {
+                let result = pdfium
+                    .load_pdf_from_file(&path, None)
+                    .map_err(map_load_error)
+                    .and_then(|doc| {
+                        let page = doc.pages().get(page as PdfPageIndex).map_err(pdf_err)?;
+                        let text = page.text().map_err(pdf_err)?;
+                        Ok(text
+                            .chars()
+                            .iter()
+                            .filter_map(|c| {
+                                let b = c.loose_bounds().ok()?;
+                                Some((
+                                    c.unicode_char()?,
+                                    [
+                                        b.left().value,
+                                        b.bottom().value,
+                                        b.right().value,
+                                        b.top().value,
+                                    ],
+                                ))
+                            })
+                            .collect())
+                    });
+                let _ = reply.send(result);
+            }
+            #[cfg(test)]
+            Job::Rasterize {
+                source,
+                dest,
+                reply,
+            } => {
+                let _ = reply.send(super::ocr_layer::rasterize(pdfium, &source, &dest));
+            }
+            Job::FillForm {
+                source,
+                dest,
+                fills,
+                flatten,
+                reply,
+            } => {
+                // The fill opens its own copy; drop a cached handle on the same file first.
+                if cache.as_ref().is_some_and(|(p, _)| p == &source) {
+                    cache = None;
+                }
+                let _ = reply.send(super::form_fill::fill(
+                    pdfium, &source, &dest, &fills, flatten,
+                ));
+            }
+            Job::Organize {
+                pages,
+                fills,
+                tmp_dir,
+                dest,
+                reply,
+            } => {
+                // It opens the sources itself; release cached handles to them first.
+                if cache
+                    .as_ref()
+                    .is_some_and(|(p, _)| pages.iter().any(|x| &x.source == p))
+                {
+                    cache = None;
+                }
+                let _ = reply.send(super::rearrange::organize(
+                    pdfium, &pages, &fills, &tmp_dir, &dest,
+                ));
+            }
+            #[cfg(test)]
+            Job::Compose { pages, dest, reply } => {
+                let _ = reply.send(super::compose::compose(pdfium, &pages, &dest));
             }
         }
     }

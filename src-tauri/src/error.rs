@@ -28,6 +28,12 @@ pub enum AppError {
     #[error("PDF engine error: {0}")]
     Pdf(String),
     #[error("{0}")]
+    InvalidBackup(String),
+    #[error("{0}")]
+    OcrUnavailable(String),
+    #[error("{0}")]
+    Cancelled(String),
+    #[error("{0}")]
     Internal(String),
 }
 
@@ -53,6 +59,17 @@ impl From<rusqlite::Error> for AppError {
         match e {
             rusqlite::Error::QueryReturnedNoRows => AppError::NotFound("Item not found".into()),
             other => AppError::Database(other.to_string()),
+        }
+    }
+}
+
+impl From<zip::result::ZipError> for AppError {
+    fn from(e: zip::result::ZipError) -> Self {
+        match e {
+            zip::result::ZipError::Io(io) => io.into(),
+            other => {
+                AppError::InvalidBackup(format!("This isn't a readable PDFShelf backup ({other})"))
+            }
         }
     }
 }

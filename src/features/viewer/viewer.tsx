@@ -1,12 +1,16 @@
-import { FileWarningIcon, Loader2Icon } from "lucide-react";
+import { FileWarningIcon, LayoutGridIcon, Loader2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDocumentAnnotations } from "@/features/annotations/autosave";
 import { AnnotationLayer } from "@/features/annotations/layer";
 import { useAnnotationUi } from "@/features/annotations/store";
 import { AnnotationToolbar } from "@/features/annotations/toolbar";
 import { useAnnotationShortcuts } from "@/features/annotations/use-annotation-shortcuts";
+import { FormLayer } from "@/features/forms/form-layer";
+import { useDocumentForms } from "@/features/forms/use-document-forms";
+import { openOrganizer } from "@/features/organizer/store";
 import { useDocuments } from "@/lib/queries";
 import { useLibraryActions } from "@/stores/library-actions";
 import { isMac } from "@/stores/selection";
@@ -107,13 +111,18 @@ export function Viewer({ docId }: { docId: string }) {
 
   // Give the page area keyboard focus once loaded (arrows / PageUp / PageDown scroll).
   const ready = pdfState.status === "ready";
+  const formKey = useDocumentForms(docId, ready ? pdfState.pdf : null, ready ? pdfState.pages : null);
   const annotations = useDocumentAnnotations(docId);
   useAnnotationShortcuts(docId, isActive, ready ? pdfState.pages : NO_PAGES);
   // Leaving the document drops the annotation selection.
   useEffect(() => () => useAnnotationUi.getState().clear(), [docId]);
   const renderOverlay = useCallback(
     (index: number, info: PageInfo, zoom: number) => (
-      <AnnotationLayer docId={docId} pageIndex={index} info={info} zoom={zoom} />
+      <>
+        <FormLayer docId={docId} pageIndex={index} info={info} zoom={zoom} part="drawing" />
+        <AnnotationLayer docId={docId} pageIndex={index} info={info} zoom={zoom} />
+        <FormLayer docId={docId} pageIndex={index} info={info} zoom={zoom} part="controls" />
+      </>
     ),
     [docId],
   );
@@ -143,6 +152,20 @@ export function Viewer({ docId }: { docId: string }) {
         onFit={setFit}
       >
         {!annotations.loading && <AnnotationToolbar docId={docId} />}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Organize pages"
+              disabled={doc.missing}
+              onClick={() => openOrganizer([doc.id])}
+            >
+              <LayoutGridIcon />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Organize pages</TooltipContent>
+        </Tooltip>
         <ExportMenu doc={doc} />
       </ViewerToolbar>
       <div className="flex min-h-0 flex-1">
@@ -164,6 +187,7 @@ export function Viewer({ docId }: { docId: string }) {
               onEffectiveZoom={setEffectiveZoom}
               onPositionChange={onPositionChange}
               renderOverlay={renderOverlay}
+              renderKey={formKey}
             />
           ) : (
             <div

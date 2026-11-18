@@ -1,4 +1,4 @@
-//! Export: write a new PDF with annotations flattened into the pages.
+//! Export: write a new PDF with annotations and filled form fields flattened into the pages.
 
 use std::path::{Path, PathBuf};
 
@@ -8,8 +8,10 @@ use specta::Type;
 use super::{AppStateRef, blocking};
 use crate::db::annotations;
 use crate::db::documents::{self, Document};
+use crate::db::forms::{self, FormFieldValue, FormValue, FormWidget};
 use crate::db::new_id;
 use crate::error::{AppError, AppResult};
+use crate::pdf::form_fill::FormFill;
 use crate::state::AppState;
 use crate::storage::{self, ImportOutcome};
 
@@ -52,49 +54,110 @@ fn export_atomically(
     source: &Path,
     dest: &Path,
     items: Vec<annotations::Annotation>,
+    form_widgets: Vec<FormWidget>,
 ) -> AppResult<()> {
     let dir = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| AppError::Io("Invalid destination folder".into()))?;
     let tmp = dir.join(format!(".pdfshelf-export-{}.tmp", new_id()));
-    if let Err(e) = state.pdf.export(source, &tmp, items) {
+    if let Err(e) = state.pdf.export(source, &tmp, items, form_widgets) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    // On Windows, rename fails if the destination exists (the save dialog already confirmed
-    // overwriting), so remove it first.
-    if dest.exists() {
-        std::fs::remove_file(dest)?;
-    }
-    if let Err(e) = std::fs::rename(&tmp, dest) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
-    Ok(())
+    // The save dialog already confirmed overwriting.
+    storage::place_file(&tmp, dest)
 }
 
+/// The PDF to draw annotations onto: a temp copy with the saved form values filled in by
+/// PDFium (flattened unless `fillable`), or the original if it has no form. Also returns
+/// the fallback drawings for what PDFium couldn't fill (and drawn signatures).
+struct Prepared {
+    base: PathBuf,
+    tmp: Option<PathBuf>,
+    drawings: Vec<FormWidget>,
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        if let Some(tmp) = &self.tmp {
+            let _ = std::fs::remove_file(tmp);
+        }
+    }
+}
+
+fn fill_forms(
+    state: &AppState,
+    source: &Path,
+    values: Vec<FormFieldValue>,
+    fillable: bool,
+) -> AppResult<Prepared> {
+    let is_signature = |v: &FormFieldValue| matches!(v.value, FormValue::Signature { .. });
+    let fills: Vec<FormFill> = values
+        .iter()
+        .filter(|v| !is_signature(v))
+        .map(|v| FormFill {
+            field_name: v.field_name.clone(),
+            value: v.value.clone(),
+            display: v.display.clone(),
+        })
+        .collect();
+    let mut prepared = Prepared {
+        base: source.to_path_buf(),
+        tmp: None,
+        drawings: Vec::new(),
+    };
+    let missed = if fills.is_empty() && fillable {
+        Vec::new()
+    } else {
+        let tmp = state.paths.tmp.join(format!("{}.pdf", new_id()));
+        prepared.tmp = Some(tmp.clone());
+        match state.pdf.fill_form(source, &tmp, fills, !fillable)? {
+            Some(missed) => {
+                prepared.base = tmp;
+                missed
+            }
+            // No form at all: draw every saved value the old way.
+            None => values.iter().map(|v| v.field_name.clone()).collect(),
+        }
+    };
+    prepared.drawings = values
+        .into_iter()
+        .filter(|v| is_signature(v) || missed.contains(&v.field_name))
+        .flat_map(|v| v.widgets)
+        .collect();
+    Ok(prepared)
+}
+
+/// Exports the document with its annotations, and form values filled in. Form fields are
+/// flattened into the page unless `fillable_forms` is set, in which case they stay
+/// editable in the copy.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_document(
     state: AppStateRef<'_>,
     id: String,
     mode: ExportMode,
+    fillable_forms: bool,
 ) -> AppResult<ExportResult> {
     blocking(&state, move |s| {
-        let (row, items) = {
+        let (row, items, values) = {
             let db = s.read_db();
             (
                 documents::get(&db, &id)?,
                 annotations::list_for_document(&db, &id)?,
+                forms::list(&db, &id)?,
             )
         };
-        let source = s.paths.document_file(&row.file_name);
-        if !source.is_file() {
+        let original = s.paths.document_file(&row.file_name);
+        if !original.is_file() {
             return Err(AppError::FileMissing(
                 "The file for this PDF is missing, so it can't be exported.".into(),
             ));
         }
+        let prepared = fill_forms(s, &original, values, fillable_forms)?;
+        let source = prepared.base.clone();
+        let form_widgets = prepared.drawings.clone();
 
         match mode {
             ExportMode::Copy { dest } => {
@@ -108,14 +171,14 @@ pub async fn export_document(
                 if dest
                     .canonicalize()
                     .ok()
-                    .zip(source.canonicalize().ok())
+                    .zip(original.canonicalize().ok())
                     .is_some_and(|(a, b)| a == b)
                 {
                     return Err(AppError::Io(
                         "Choose a different file: the original can't be overwritten.".into(),
                     ));
                 }
-                export_atomically(s, &source, &dest, items)?;
+                export_atomically(s, &source, &dest, items, form_widgets)?;
                 Ok(ExportResult {
                     path: dest.to_string_lossy().into_owned(),
                     document: None,
@@ -124,7 +187,7 @@ pub async fn export_document(
             }
             ExportMode::NewVersion => {
                 let tmp = s.paths.tmp.join(format!("{}.pdf", new_id()));
-                if let Err(e) = s.pdf.export(&source, &tmp, items) {
+                if let Err(e) = s.pdf.export(&source, &tmp, items, form_widgets) {
                     let _ = std::fs::remove_file(&tmp);
                     return Err(e);
                 }

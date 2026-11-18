@@ -1,22 +1,28 @@
-import { ChevronDownIcon, CopyPlusIcon, FileDownIcon, ShareIcon } from "lucide-react";
+import { ChevronDownIcon, CopyPlusIcon, FileDownIcon, ScanTextIcon, ShareIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useFormStore } from "@/features/forms/store";
+import { makeSearchable } from "@/features/library/ocr";
 import type { Document } from "@/lib/api";
 
-import { exportCopy, saveAsNewVersion } from "./export";
+import { exportCopy, saveAsNewVersion, useExportPrefs } from "./export";
 
 /** "Export" menu in the viewer toolbar. The original file is never modified. */
 export function ExportMenu({ doc }: { doc: Document }) {
   const [busy, setBusy] = useState(false);
+  const hasForm = useFormStore((s) => (s.docs[doc.id]?.fields.length ?? 0) > 0);
+  const fillable = useExportPrefs((s) => s.fillableForms);
+  const setFillable = useExportPrefs((s) => s.setFillableForms);
   const run = (fn: (d: Document) => Promise<void>) => {
     setBusy(true);
     void fn(doc).finally(() => setBusy(false));
@@ -40,6 +46,20 @@ export function ExportMenu({ doc }: { doc: Document }) {
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => run(saveAsNewVersion)}>
           <CopyPlusIcon /> Save as new version in library
+        </DropdownMenuItem>
+        {hasForm && (
+          <DropdownMenuCheckboxItem
+            checked={fillable}
+            onCheckedChange={(checked) => setFillable(checked)}
+            // Keep the menu open so the choice is visible before exporting.
+            onSelect={(e) => e.preventDefault()}
+          >
+            Keep form fields fillable
+          </DropdownMenuCheckboxItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => run(makeSearchable)}>
+          <ScanTextIcon /> Make searchable (OCR)
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

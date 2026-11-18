@@ -1,11 +1,15 @@
 //! PDFShelf backend.
 
+mod backup;
 mod commands;
 mod db;
 mod error;
+mod ocr;
+mod organize;
 mod paths;
 mod pdf;
 mod protocol;
+mod searchable;
 mod state;
 mod storage;
 
@@ -38,6 +42,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::annotations::list_annotations,
             commands::annotations::save_annotations,
             commands::export::export_document,
+            commands::backup::create_backup,
+            commands::backup::restore_backup,
+            commands::organize::compose_document,
+            commands::forms::list_form_values,
+            commands::forms::save_form_values,
+            commands::ocr::make_searchable,
+            commands::ocr::cancel_ocr,
         ])
         .typ::<error::AppError>()
         // Timestamps and sizes are i64 but always far below 2^53.
@@ -78,7 +89,8 @@ pub fn run() {
             let writer = db::open(&paths.db_file())?;
             let reader = db::open(&paths.db_file())?;
             let pdf = PdfWorker::spawn(pdf::library_path(app.path().resource_dir().ok()));
-            app.manage(Arc::new(AppState::new(writer, reader, paths, pdf)));
+            let ocr = ocr::Ocr::new(ocr::models_dir(app.path().resource_dir().ok()));
+            app.manage(Arc::new(AppState::new(writer, reader, paths, pdf, ocr)));
             Ok(())
         })
         .run(tauri::generate_context!())

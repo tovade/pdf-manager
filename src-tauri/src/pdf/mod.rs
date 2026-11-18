@@ -1,4 +1,9 @@
+pub mod compose;
 pub mod export;
+pub mod form_fill;
+pub mod ocr_layer;
+pub mod raw;
+pub mod rearrange;
 pub mod thumbs;
 pub mod worker;
 
@@ -213,7 +218,7 @@ mod tests {
 
         let w = worker();
         let out = dir.path().join("out.pdf");
-        w.export(&src, &out, sample_annotations()).unwrap();
+        w.export(&src, &out, sample_annotations(), vec![]).unwrap();
 
         // Opens fine, same page count, original untouched.
         assert_eq!(w.probe(&out).unwrap().page_count, 2);
@@ -231,10 +236,518 @@ mod tests {
 
         // Rotated page: user (175, 175) displays at (y - y0, x - x0) = (175, 175).
         let rotated_out = dir.path().join("rotated-out.pdf");
-        w.export(&rotated_src, &rotated_out, vec![red_square(0)])
+        w.export(&rotated_src, &rotated_out, vec![red_square(0)], vec![])
             .unwrap();
         assert!(is_red(pixel_at(&rotated_out, 0, 792.0, 175.0, 175.0)));
         w.release();
+    }
+
+    /// Filled form fields: the PDF's own widget is removed and the saved drawing is drawn
+    /// into the page instead; fields the user didn't fill keep their widget.
+    #[test]
+    fn export_replaces_filled_form_widgets_with_their_drawing() {
+        use super::test_pdf::form_pdf;
+        use crate::db::forms::FormWidget;
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("form.pdf");
+        std::fs::write(&src, form_pdf()).unwrap();
+        let is_blue = |[r, g, b]: [u8; 3]| b > 200 && r < 80 && g < 80;
+        let is_green = |[r, g, b]: [u8; 3]| g > 200 && r < 80 && b < 80;
+        let is_white = |[r, g, b]: [u8; 3]| r > 230 && g > 230 && b > 230;
+        let w = worker();
+        // Display y = 792 - user y (unrotated Letter page).
+        assert!(is_blue(pixel_at(&src, 0, 612.0, 250.0, 177.0)));
+        assert!(is_green(pixel_at(&src, 0, 612.0, 120.0, 272.0)));
+
+        let out = dir.path().join("out.pdf");
+        let filled = FormWidget {
+            page_index: 0,
+            // Corners in any order, within the match tolerance.
+            rect: [300.4, 630.0, 100.0, 599.6],
+            drawing: vec![AnnotationPayload::Rect {
+                x: 105.0,
+                y: 605.0,
+                width: 20.0,
+                height: 20.0,
+                stroke: "#ff0000".into(),
+                fill: Some("#ff0000".into()),
+                stroke_width: 1.0,
+            }],
+        };
+        w.export(&src, &out, vec![red_square(0)], vec![filled])
+            .unwrap();
+
+        assert!(
+            is_white(pixel_at(&out, 0, 612.0, 250.0, 177.0)),
+            "widget removed"
+        );
+        assert!(
+            is_red(pixel_at(&out, 0, 612.0, 115.0, 177.0)),
+            "drawing added"
+        );
+        assert!(
+            is_green(pixel_at(&out, 0, 612.0, 120.0, 272.0)),
+            "other field kept"
+        );
+        assert!(
+            is_red(pixel_at(&out, 0, 612.0, 175.0, 792.0 - 175.0)),
+            "annotations too"
+        );
+        w.release();
+    }
+
+    /// OCR end to end: a scan (image-only page) gets an invisible text layer that makes it
+    /// searchable without changing how it looks; pages with text are skipped; cancel works.
+    /// Needs the models from `bun run fetch-ocr-models`.
+    #[test]
+    fn ocr_makes_a_scan_searchable() {
+        use std::sync::atomic::AtomicBool;
+
+        use crate::ocr::{Ocr, models_dir};
+        use crate::searchable::make_searchable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let text_pdf = dir.path().join("text.pdf");
+        let scan = dir.path().join("scan.pdf");
+        std::fs::write(&text_pdf, minimal_pdf(1, "Hello Scanner")).unwrap();
+        let w = worker();
+        w.rasterize(&text_pdf, &scan).unwrap();
+        assert!(
+            w.page_text(&scan, 0).unwrap().trim().is_empty(),
+            "the scan has no text"
+        );
+
+        let ocr = Ocr::new(models_dir(None));
+        let out = dir.path().join("out.pdf");
+        let mut calls = Vec::new();
+        let stats = make_searchable(
+            w,
+            &ocr,
+            &scan,
+            &out,
+            false,
+            &AtomicBool::new(false),
+            &mut |d, t| {
+                calls.push((d, t));
+            },
+        )
+        .unwrap();
+        assert_eq!((stats.pages_recognized, stats.pages_skipped), (1, 0));
+        assert!(stats.words >= 3, "{stats:?}");
+        assert_eq!(calls, [(0, 1), (1, 1)]);
+        let text = w.page_text(&out, 0).unwrap();
+        assert!(
+            text.contains("Hello") && text.contains("Scanner"),
+            "got {text:?}"
+        );
+        // The invisible words sit where the visible ones are (selection/search highlights).
+        let first_h = |path: &Path| {
+            w.char_boxes(path, 0)
+                .unwrap()
+                .into_iter()
+                .find(|(c, _)| *c == 'H')
+                .map(|(_, b)| b)
+                .expect("an H")
+        };
+        let (real, ocr_box) = (first_h(&text_pdf), first_h(&out));
+        let center = |b: [f32; 4]| ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+        let (rc, oc) = (center(real), center(ocr_box));
+        assert!(
+            (rc.0 - oc.0).abs() < 8.0 && (rc.1 - oc.1).abs() < 8.0,
+            "real H at {real:?}, OCR H at {ocr_box:?}"
+        );
+        assert_eq!(
+            w.thumbnail(&scan, 0, 240).unwrap(),
+            w.thumbnail(&out, 0, 240).unwrap(),
+            "the text layer is invisible"
+        );
+
+        // A page that already has text is left alone, and nothing is written.
+        let none = dir.path().join("none.pdf");
+        let stats = make_searchable(
+            w,
+            &ocr,
+            &text_pdf,
+            &none,
+            false,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!((stats.pages_recognized, stats.pages_skipped), (0, 1));
+        assert!(!none.exists());
+
+        let cancelled = make_searchable(
+            w,
+            &ocr,
+            &scan,
+            &none,
+            false,
+            &AtomicBool::new(true),
+            &mut |_, _| {},
+        );
+        assert!(matches!(cancelled, Err(AppError::Cancelled(_))));
+        w.release();
+    }
+
+    /// Filling with PDFium's form engine: values land in the real fields (which stay
+    /// fillable and get a regenerated appearance), or are baked into the page when
+    /// flattening. Fields that don't exist are reported back.
+    #[test]
+    fn form_fill_writes_real_values_or_flattens() {
+        use super::form_fill::FormFill;
+        use super::test_pdf::fillable_form_pdf;
+        use crate::db::forms::FormValue;
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("form.pdf");
+        std::fs::write(&src, fillable_form_pdf()).unwrap();
+        let before = std::fs::read(&src).unwrap();
+        let fill = |name: &str, value: FormValue, display: Option<&str>| FormFill {
+            field_name: name.into(),
+            value,
+            display: display.map(str::to_string),
+        };
+        let fills = vec![
+            fill(
+                "name",
+                FormValue::Text {
+                    value: "Ada Lovelace".into(),
+                },
+                Some("ADA LOVELACE"),
+            ),
+            fill("agree", FormValue::Checkbox { checked: true }, None),
+            fill(
+                "size",
+                FormValue::Radio {
+                    selected: Some("M".into()),
+                },
+                None,
+            ),
+            fill(
+                "country",
+                FormValue::Choice {
+                    selected: vec!["de".into()],
+                    indices: vec![1],
+                },
+                None,
+            ),
+            fill("missing", FormValue::Text { value: "x".into() }, None),
+        ];
+        let w = worker();
+
+        let fillable = dir.path().join("fillable.pdf");
+        let missed = w
+            .fill_form(&src, &fillable, fills.clone(), false)
+            .unwrap()
+            .expect("has a form");
+        let values = w.field_values(&fillable).unwrap();
+        assert_eq!(missed, ["missing"]);
+        let value_of = |name: &str| {
+            values
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| panic!("no field {name} in {values:?}"))
+        };
+        assert_eq!(
+            value_of("name"),
+            "Ada Lovelace",
+            "the raw value, not the display text"
+        );
+        assert_eq!(value_of("agree"), "on");
+        assert_eq!(value_of("size"), "M");
+        assert!(
+            ["de", "Germany"].contains(&value_of("country").as_str()),
+            "{values:?}"
+        );
+        // The name field's new appearance shows ink (it was empty before).
+        let inked = |path: &Path| {
+            (0..20).any(|i| {
+                let [r, g, b] = pixel_at(path, 0, 612.0, 206.0 + i as f64 * 4.0, 792.0 - 699.0);
+                r < 120 && g < 120 && b < 120
+            })
+        };
+        assert!(!inked(&src));
+        assert!(inked(&fillable));
+
+        let flat = dir.path().join("flat.pdf");
+        w.fill_form(&src, &flat, fills, true).unwrap();
+        assert!(w.field_values(&flat).unwrap().is_empty(), "no fields left");
+        let text = w.page_text(&flat, 0).unwrap();
+        assert!(
+            text.contains("ADA LOVELACE"),
+            "flattened with the display text: {text:?}"
+        );
+        assert!(inked(&flat));
+
+        // A PDF without a form: nothing to do, nothing written.
+        let plain = dir.path().join("plain.pdf");
+        std::fs::write(&plain, minimal_pdf(1, "No form")).unwrap();
+        let none = dir.path().join("none.pdf");
+        assert_eq!(w.fill_form(&plain, &none, vec![], true).unwrap(), None);
+        assert!(!none.exists());
+
+        w.release();
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            before,
+            "the source is untouched"
+        );
+    }
+
+    /// Organizing keeps the first PDF's form: reordered/rotated in place it stays fillable,
+    /// while a repeated page and other PDFs' pages come from flattened copies (their values
+    /// baked in, no duplicate fields). Without a form in the first PDF, forms of the others
+    /// are flattened with their values.
+    #[test]
+    fn organize_keeps_the_first_form_and_flattens_the_rest() {
+        use std::collections::HashMap;
+
+        use super::compose::ComposePage;
+        use super::form_fill::FormFill;
+        use super::test_pdf::fillable_form_pdf;
+        use crate::db::forms::FormValue;
+
+        let dir = tempfile::tempdir().unwrap();
+        let form = dir.path().join("form.pdf");
+        let other = dir.path().join("other.pdf");
+        std::fs::write(&form, [fillable_form_pdf(), Vec::new()].concat()).unwrap();
+        std::fs::write(&other, minimal_pdf(2, "Other")).unwrap();
+        let fills = HashMap::from([(
+            form.clone(),
+            vec![FormFill {
+                field_name: "name".into(),
+                value: FormValue::Text {
+                    value: "Grace Hopper".into(),
+                },
+                display: None,
+            }],
+        )]);
+        let page = |source: &Path, page_index, rotate| ComposePage {
+            source: source.to_path_buf(),
+            page_index,
+            rotate,
+        };
+        let w = worker();
+
+        let out = dir.path().join("out.pdf");
+        let kept = w
+            .organize(
+                vec![page(&other, 1, 0), page(&form, 0, 90), page(&form, 0, 0)],
+                fills.clone(),
+                dir.path(),
+                &out,
+            )
+            .unwrap();
+        assert!(!kept, "the first page's PDF has no form");
+        assert!(w.field_values(&out).unwrap().is_empty());
+        // (Page 1 is the same page turned 90°, where PDFium extracts no text.)
+        assert!(w.page_text(&out, 2).unwrap().contains("Grace Hopper"));
+
+        let out = dir.path().join("kept.pdf");
+        let kept = w
+            .organize(
+                vec![page(&form, 0, 90), page(&other, 1, 0), page(&form, 0, 0)],
+                fills,
+                dir.path(),
+                &out,
+            )
+            .unwrap();
+        assert!(kept);
+        assert_eq!(w.probe(&out).unwrap().page_count, 3);
+        let names: Vec<String> = w
+            .field_values(&out)
+            .unwrap()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(
+            names.iter().filter(|n| *n == "name").count(),
+            1,
+            "the form is still there, once: {names:?}"
+        );
+        assert!(w.page_text(&out, 1).unwrap().contains("Other - page 2"));
+        assert!(
+            w.page_text(&out, 2).unwrap().contains("Grace Hopper"),
+            "the repeat is flattened"
+        );
+        let landscape = |i: u32| {
+            let img = image::load_from_memory(&w.thumbnail(&out, i, 160).unwrap()).unwrap();
+            img.width() > img.height()
+        };
+        assert!(landscape(0) && !landscape(2));
+        // Only the temp copies' files were created next to the output, and removed again.
+        let leftovers = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(leftovers, 4, "form, other, out, kept");
+        w.release();
+    }
+
+    /// Composing: pages come out in the requested order from several sources, the extra
+    /// rotation adds to the page's own `/Rotate`, and the sources are untouched.
+    #[test]
+    fn compose_reorders_rotates_and_merges() {
+        use super::compose::ComposePage;
+
+        let dir = tempfile::tempdir().unwrap();
+        let alpha = dir.path().join("alpha.pdf");
+        let beta = dir.path().join("beta.pdf");
+        std::fs::write(&alpha, minimal_pdf(3, "Alpha")).unwrap();
+        std::fs::write(&beta, minimal_pdf_with(2, "Beta", 90, "")).unwrap();
+        let alpha_before = std::fs::read(&alpha).unwrap();
+
+        let page = |source: &Path, page_index, rotate| ComposePage {
+            source: source.to_path_buf(),
+            page_index,
+            rotate,
+        };
+        let w = worker();
+        let out = dir.path().join("out.pdf");
+        // Beta's pages have /Rotate 90. (PDFium extracts no text from pages displayed at
+        // 90/270 degrees here, so order is checked via text on upright pages and rotation via
+        // the thumbnail's shape.)
+        w.compose(
+            vec![
+                page(&beta, 1, 270),
+                page(&alpha, 2, 180),
+                page(&alpha, 0, 0),
+                page(&alpha, 1, 90),
+                page(&beta, 0, 0),
+            ],
+            &out,
+        )
+        .unwrap();
+
+        assert_eq!(w.probe(&out).unwrap().page_count, 5);
+        for (i, label) in [
+            (0, "Beta - page 2"),
+            (1, "Alpha - page 3"),
+            (2, "Alpha - page 1"),
+        ] {
+            let text = w.page_text(&out, i).unwrap();
+            assert!(text.contains(label), "page {i}: got {text:?}");
+        }
+        let landscape = |i: u32| {
+            let img = image::load_from_memory(&w.thumbnail(&out, i, 160).unwrap()).unwrap();
+            img.width() > img.height()
+        };
+        assert!(!landscape(0), "90 + 270 = 360: upright");
+        assert!(!landscape(1), "0 + 180");
+        assert!(!landscape(2));
+        assert!(landscape(3), "0 + 90");
+        assert!(landscape(4), "keeps its own /Rotate 90");
+
+        assert!(matches!(
+            w.compose(vec![page(&alpha, 7, 0)], &dir.path().join("bad.pdf")),
+            Err(AppError::NotFound(_))
+        ));
+        w.release();
+        assert_eq!(std::fs::read(&alpha).unwrap(), alpha_before);
+    }
+
+    /// An image-only "scan" whose page is stored sideways with `/Rotate 90`, so it displays
+    /// upright (common for scanners): rasterize a page displayed at 270°, then turn it back.
+    fn rotated_scan(dir: &Path, label: &str) -> std::path::PathBuf {
+        use super::compose::ComposePage;
+
+        let text = dir.join("rotated-text.pdf");
+        let sideways = dir.join("sideways.pdf");
+        let scan = dir.join("rotated-scan.pdf");
+        std::fs::write(&text, minimal_pdf_with(1, label, 270, "")).unwrap();
+        worker().rasterize(&text, &sideways).unwrap();
+        worker()
+            .compose(
+                vec![ComposePage {
+                    source: sideways,
+                    page_index: 0,
+                    rotate: 90,
+                }],
+                &scan,
+            )
+            .unwrap();
+        scan
+    }
+
+    /// OCR on a page with `/Rotate`: recognition sees the upright render, and the words are
+    /// mapped back through the rotation into the page's own coordinates.
+    #[test]
+    fn ocr_handles_rotated_pages() {
+        use std::sync::atomic::AtomicBool;
+
+        use crate::ocr::{Ocr, models_dir};
+        use crate::searchable::make_searchable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let scan = rotated_scan(dir.path(), "Rotated Scanner");
+        let w = worker();
+        let img = image::load_from_memory(&w.thumbnail(&scan, 0, 240).unwrap()).unwrap();
+        assert!(img.height() > img.width(), "displays upright (portrait)");
+
+        let out = dir.path().join("out.pdf");
+        let ocr = Ocr::new(models_dir(None));
+        let stats = make_searchable(
+            w,
+            &ocr,
+            &scan,
+            &out,
+            false,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(stats.pages_recognized, 1);
+        let text = w.page_text(&out, 0).unwrap();
+        assert!(
+            text.contains("Rotated") && text.contains("Scanner"),
+            "got {text:?}"
+        );
+        // Characters of a word run along the display direction (up the unrotated page for
+        // /Rotate 90), not across it.
+        let boxes = w.char_boxes(&out, 0).unwrap();
+        let pos = |c: char| {
+            boxes
+                .iter()
+                .find(|(x, _)| *x == c)
+                .map(|(_, b)| b)
+                .expect("char")
+        };
+        let (r, d) = (pos('R'), pos('d'));
+        assert!(
+            (r[0] - d[0]).abs() < 10.0 && (r[1] - d[1]).abs() > 30.0,
+            "R {r:?}, d {d:?}"
+        );
+        w.release();
+    }
+
+    /// Writes `fixtures/generated/scan-sample.pdf`, an image-only "scan" (page 2 stored
+    /// sideways with /Rotate) for trying "Make searchable (OCR)" in the app:
+    /// `cargo test -- --ignored write_scan_sample`.
+    #[test]
+    #[ignore = "writes fixtures/generated/scan-sample.pdf"]
+    fn write_scan_sample() {
+        use super::compose::ComposePage;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/generated");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("text.pdf");
+        let scan = dir.path().join("scan.pdf");
+        std::fs::write(&text, minimal_pdf(2, "Quarterly Report Draft")).unwrap();
+        worker().rasterize(&text, &scan).unwrap();
+        let rotated = rotated_scan(dir.path(), "Rotated Scan Page");
+        let page = |source: &Path, page_index| ComposePage {
+            source: source.to_path_buf(),
+            page_index,
+            rotate: 0,
+        };
+        worker()
+            .compose(
+                vec![page(&scan, 0), page(&rotated, 0), page(&scan, 1)],
+                &root.join("scan-sample.pdf"),
+            )
+            .unwrap();
+        worker().release();
     }
 
     /// Writes a sample export for independent validation with pdf.js:
@@ -251,7 +764,12 @@ mod tests {
         )
         .unwrap();
         worker()
-            .export(&src, &root.join("export-sample.pdf"), sample_annotations())
+            .export(
+                &src,
+                &root.join("export-sample.pdf"),
+                sample_annotations(),
+                vec![],
+            )
             .unwrap();
         worker().release();
     }

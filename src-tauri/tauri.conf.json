@@ -41,7 +41,8 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "resources/pdfium/": "pdfium/"
+      "resources/pdfium/": "pdfium/",
+      "resources/ocr/": "ocr/"
     },
     "icon": [
       "icons/32x32.png",

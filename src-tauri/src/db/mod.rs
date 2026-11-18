@@ -5,6 +5,7 @@
 pub mod annotations;
 pub mod categories;
 pub mod documents;
+pub mod forms;
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +15,10 @@ use rusqlite::Connection;
 use crate::error::AppResult;
 
 /// Ordered list of migrations. Never edit a shipped migration; append a new one.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/001_init.sql"),
+    include_str!("migrations/002_form_values.sql"),
+];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open(path)?;
@@ -86,11 +90,11 @@ mod tests {
         migrate(&conn).unwrap();
         let tables: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('categories','documents','annotations')",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('categories','documents','annotations','form_values')",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 3);
+        assert_eq!(tables, 4);
     }
 }

@@ -1,4 +1,4 @@
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import { AnnotationMode, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
@@ -14,6 +14,8 @@ interface PageViewProps {
   index: number;
   info: PageInfo;
   zoom: number;
+  /** Changes when form values change, so the page is re-rendered to show them. */
+  renderKey?: string;
   /** Overlay content (annotations), positioned over the page. */
   children?: ReactNode;
 }
@@ -22,7 +24,14 @@ interface PageViewProps {
  * One page: a white box of the exact displayed size with a canvas rendered at device
  * resolution. A new render replaces the canvas only when finished, so zooming never flashes.
  */
-export const PageView = memo(function PageView({ pdf, index, info, zoom, children }: PageViewProps) {
+export const PageView = memo(function PageView({
+  pdf,
+  index,
+  info,
+  zoom,
+  renderKey,
+  children,
+}: PageViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const renderedZoom = useRef<number | null>(null);
   const [error, setError] = useState(false);
@@ -47,7 +56,8 @@ export const PageView = memo(function PageView({ pdf, index, info, zoom, childre
       canvas.height = Math.floor(viewport.height);
       canvas.className = "absolute inset-0 size-full";
       canvas.setAttribute("aria-hidden", "true");
-      task = page.render({ canvas, viewport });
+      // Form fields are drawn with the values in pdf.annotationStorage (see forms/storage.ts).
+      task = page.render({ canvas, viewport, annotationMode: AnnotationMode.ENABLE_STORAGE });
       await task.promise;
       if (isCancelled()) return;
       host.querySelector("canvas")?.remove();
@@ -70,7 +80,7 @@ export const PageView = memo(function PageView({ pdf, index, info, zoom, childre
       window.clearTimeout(timer);
       task?.cancel();
     };
-  }, [pdf, index, zoom, cssW, cssH]);
+  }, [pdf, index, zoom, cssW, cssH, renderKey]);
 
   // Free the page's decoded resources when it scrolls out of the virtual window.
   useEffect(

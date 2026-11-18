@@ -26,5 +26,7 @@ dist-ssr
 # PDFShelf
 src-tauri/resources/pdfium/*
 !src-tauri/resources/pdfium/.gitkeep
+src-tauri/resources/ocr/*
+!src-tauri/resources/ocr/.gitkeep
 fixtures/generated
 *.tsbuildinfo

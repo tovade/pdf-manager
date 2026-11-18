@@ -5,6 +5,8 @@
  * All values are in points, in display orientation (the box reads upright on screen).
  */
 
+import type { PayloadOf } from "./shapes";
+
 export const TEXT_FONT_FAMILY = "PDFShelf Annot";
 export const TEXT_PADDING = 4;
 export const LINE_HEIGHT = 1.3;
@@ -75,4 +77,10 @@ export function ensureTextFont(): Promise<unknown> {
 export function layoutTextBox(text: string, width: number, fontSize: number, measure: Measure) {
   const lines = wrapText(text, width - TEXT_PADDING * 2, measure);
   return { lines, height: textBoxHeight(lines.length, fontSize) };
+}
+
+/** Recomputes a text box's wrapped `lines` and `height` (e.g. after its text, width or size changed). */
+export function relayoutText(p: PayloadOf<"text">): PayloadOf<"text"> {
+  const { lines, height } = layoutTextBox(p.text, p.width, p.fontSize, canvasMeasure(p.fontSize));
+  return { ...p, lines, height };
 }

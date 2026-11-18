@@ -34,11 +34,10 @@ import {
   textDisplayRect,
   translate,
   type Handle,
-  type PayloadOf,
 } from "./shapes";
 import { NO_SELECTION, useAnnotationStore, useAnnotationUi, useToolStore, type Tool } from "./store";
 import { TextEditor, type TextEdit } from "./text-editor";
-import { canvasMeasure, ensureTextFont, layoutTextBox, MIN_TEXT_WIDTH } from "./text-layout";
+import { ensureTextFont, MIN_TEXT_WIDTH, relayoutText } from "./text-layout";
 
 /** Pick-up distance around thin strokes, in CSS px. */
 const HIT_TOLERANCE_PX = 5;
@@ -63,11 +62,6 @@ const CURSORS: Record<Tool, string> = {
   arrow: "crosshair",
   eraser: "cell",
 };
-
-function relayoutText(p: PayloadOf<"text">): PayloadOf<"text"> {
-  const { lines, height } = layoutTextBox(p.text, p.width, p.fontSize, canvasMeasure(p.fontSize));
-  return { ...p, lines, height };
-}
 
 interface AnnotationLayerProps {
   docId: string;
@@ -359,6 +353,16 @@ export const AnnotationLayer = memo(function AnnotationLayer({
     if (!finalPreview) return;
     const before = g.kind === "move" ? g.originals : [g.original];
     commit(docId, changes(before.map((a) => [a, finalPreview[a.id] ?? a])));
+    // Remember a size picked by corner-scaling a text box for the next new one.
+    if (g.kind === "resize") {
+      const p = finalPreview[g.original.id]?.payload;
+      if (
+        p?.kind === "text" &&
+        g.original.payload.kind === "text" &&
+        p.fontSize !== g.original.payload.fontSize
+      )
+        useToolStore.getState().set({ fontSize: p.fontSize });
+    }
   };
 
   const onDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -468,23 +472,25 @@ export const AnnotationLayer = memo(function AnnotationLayer({
                     })
                   : selectedOnPage.length === 1 &&
                       (p.kind === "rect" || p.kind === "ellipse" || p.kind === "text")
-                    ? (p.kind === "text" ? (["nw", "ne", "se", "sw", "w", "e"] as Handle[]) : HANDLES).map((h) => {
-                        const r = p.kind === "text" ? textDisplayRect(box, p) : userRectToDisplay(box, p);
-                        const [hx, hy] = handlePosition(r, h);
-                        return (
-                          <rect
-                            key={h}
-                            x={hx - handleSize / 2}
-                            y={hy - handleSize / 2}
-                            width={handleSize}
-                            height={handleSize}
-                            className="fill-background stroke-primary"
-                            strokeWidth={1.5 / scale}
-                            style={{ cursor: `${h}-resize` }}
-                            onPointerDown={(e) => startHandleDrag(e, a, h)}
-                          />
-                        );
-                      })
+                    ? (p.kind === "text" ? (["nw", "ne", "se", "sw", "w", "e"] as Handle[]) : HANDLES).map(
+                        (h) => {
+                          const r = p.kind === "text" ? textDisplayRect(box, p) : userRectToDisplay(box, p);
+                          const [hx, hy] = handlePosition(r, h);
+                          return (
+                            <rect
+                              key={h}
+                              x={hx - handleSize / 2}
+                              y={hy - handleSize / 2}
+                              width={handleSize}
+                              height={handleSize}
+                              className="fill-background stroke-primary"
+                              strokeWidth={1.5 / scale}
+                              style={{ cursor: `${h}-resize` }}
+                              onPointerDown={(e) => startHandleDrag(e, a, h)}
+                            />
+                          );
+                        },
+                      )
                     : null}
               </g>
             );

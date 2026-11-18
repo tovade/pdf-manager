@@ -2,6 +2,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
+use crate::ocr::Ocr;
 use crate::paths::Paths;
 use crate::pdf::worker::PdfWorker;
 
@@ -13,6 +14,8 @@ pub struct AppState {
     reader: Mutex<Connection>,
     pub paths: Paths,
     pub pdf: PdfWorker,
+    /// Text recognition engine (models load on first use).
+    pub ocr: Ocr,
 }
 
 fn lock(m: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
@@ -21,12 +24,19 @@ fn lock(m: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
 }
 
 impl AppState {
-    pub fn new(writer: Connection, reader: Connection, paths: Paths, pdf: PdfWorker) -> Self {
+    pub fn new(
+        writer: Connection,
+        reader: Connection,
+        paths: Paths,
+        pdf: PdfWorker,
+        ocr: Ocr,
+    ) -> Self {
         Self {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
             paths,
             pdf,
+            ocr,
         }
     }
 

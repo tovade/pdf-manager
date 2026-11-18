@@ -14,9 +14,10 @@ use pdfium_render::prelude::*;
 
 use super::worker::map_load_error;
 use crate::db::annotations::{Annotation, AnnotationPayload};
+use crate::db::forms::FormWidget;
 use crate::error::{AppError, AppResult};
 
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
+pub(crate) const FONT: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
 const TEXT_PADDING: f64 = 4.0;
 const LINE_HEIGHT: f64 = 1.3;
 const BASELINE: f64 = 1.0;
@@ -328,20 +329,51 @@ fn draw<'a>(
     Ok(())
 }
 
-/// Writes `source` + flattened `annotations` to `dest`. `source` is never modified.
+/// How close (in points) a PDF widget's rectangle must be to a saved form widget to be
+/// treated as the same widget.
+const WIDGET_MATCH_TOLERANCE: f32 = 1.0;
+
+/// Removes the page's own form widgets at the given rectangles (the user filled those
+/// fields; their values are drawn instead). Other fields stay fillable.
+fn remove_filled_widgets(page: &mut PdfPage<'_>, rects: &[[f64; 4]]) -> AppResult<()> {
+    let matches = |b: &PdfRect| {
+        rects.iter().any(|r| {
+            let near = |a: PdfPoints, v: f64| (a.value - v as f32).abs() <= WIDGET_MATCH_TOLERANCE;
+            near(b.left(), r[0].min(r[2]))
+                && near(b.bottom(), r[1].min(r[3]))
+                && near(b.right(), r[0].max(r[2]))
+                && near(b.top(), r[1].max(r[3]))
+        })
+    };
+    let annotations = page.annotations_mut();
+    // Walk backwards so removals don't shift the indices still to visit.
+    for index in (0..annotations.len()).rev() {
+        let annotation = annotations.get(index).map_err(pdf_err)?;
+        let filled = annotation.annotation_type() == PdfPageAnnotationType::Widget
+            && annotation.bounds().is_ok_and(|b| matches(&b));
+        if filled {
+            annotations.delete_annotation(annotation).map_err(pdf_err)?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes `source` + flattened `annotations` and filled form fields to `dest`. `source` is
+/// never modified.
 pub fn export(
     pdfium: &Pdfium,
     source: &Path,
     dest: &Path,
     annotations: &[Annotation],
+    forms: &[FormWidget],
 ) -> AppResult<()> {
     let mut doc = pdfium
         .load_pdf_from_file(source, None)
         .map_err(map_load_error)?;
 
-    let needs_font = annotations
-        .iter()
-        .any(|a| matches!(a.payload, AnnotationPayload::Text { .. }));
+    let is_text = |p: &AnnotationPayload| matches!(p, AnnotationPayload::Text { .. });
+    let needs_font = annotations.iter().any(|a| is_text(&a.payload))
+        || forms.iter().flat_map(|f| &f.drawing).any(is_text);
     let font = if needs_font {
         Some(
             doc.fonts_mut()
@@ -352,12 +384,16 @@ pub fn export(
         None
     };
 
-    let mut by_page: BTreeMap<i64, Vec<&Annotation>> = BTreeMap::new();
+    // Per page: filled form widgets (drawn first, as part of the page) then annotations.
+    let mut by_page: BTreeMap<i64, (Vec<&FormWidget>, Vec<&Annotation>)> = BTreeMap::new();
+    for f in forms {
+        by_page.entry(f.page_index).or_default().0.push(f);
+    }
     for a in annotations {
-        by_page.entry(a.page_index).or_default().push(a);
+        by_page.entry(a.page_index).or_default().1.push(a);
     }
     let page_count = i64::from(doc.pages().len());
-    for (page_index, mut items) in by_page {
+    for (page_index, (widgets, mut items)) in by_page {
         if page_index < 0 || page_index >= page_count {
             continue;
         }
@@ -368,6 +404,13 @@ pub fn export(
             .map_err(pdf_err)?;
         // Regenerate the content stream once per page instead of after every object.
         page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+        if !widgets.is_empty() {
+            let rects: Vec<[f64; 4]> = widgets.iter().map(|w| w.rect).collect();
+            remove_filled_widgets(&mut page, &rects)?;
+        }
+        for payload in widgets.iter().flat_map(|w| &w.drawing) {
+            draw(&doc, &mut page, font, payload)?;
+        }
         for a in items {
             draw(&doc, &mut page, font, &a.payload)?;
         }

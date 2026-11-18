@@ -50,6 +50,8 @@ interface PagesViewProps {
   onPositionChange: (page: number, fraction: number) => void;
   /** Renders the overlay for a page (annotations). */
   renderOverlay?: (index: number, info: PageInfo, zoom: number) => ReactNode;
+  /** Changes when form values change, so pages re-render to show them. */
+  renderKey?: string;
 }
 
 export function PagesView({
@@ -63,6 +65,7 @@ export function PagesView({
   onEffectiveZoom,
   onPositionChange,
   renderOverlay,
+  renderKey,
 }: PagesViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { width, height } = useElementSize(scrollRef);
@@ -141,7 +144,7 @@ export function PagesView({
     if (!info || top === undefined) continue;
     items.push(
       <div key={i} className="absolute inset-x-0" style={{ top }}>
-        <PageView pdf={pdf} index={i} info={info} zoom={zoom}>
+        <PageView pdf={pdf} index={i} info={info} zoom={zoom} renderKey={renderKey}>
           {renderOverlay?.(i, info, zoom)}
         </PageView>
       </div>,

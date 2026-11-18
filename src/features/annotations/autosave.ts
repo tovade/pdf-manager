@@ -1,12 +1,13 @@
 /**
  * Autosave: edits are debounced and sent to the backend in batches (upserts + deletes).
  * Module-level (not tied to a component) so saves still complete after a tab is closed.
- * Flushed on window blur and before the window closes.
+ * Flushed on window blur and before the window closes (form values too, see `flushAll`).
  */
 import { useQuery } from "@tanstack/react-query";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
 
+import { cancelFormSaves, flushForms } from "@/features/forms/autosave";
 import { commands } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
 
@@ -27,6 +28,7 @@ export function cancelSaves(docIds: readonly string[]): void {
     timers.delete(id);
     failures.delete(id);
   }
+  cancelFormSaves(docIds);
 }
 
 export function scheduleSave(docId: string, delay = DEBOUNCE_MS): void {
@@ -74,7 +76,7 @@ export async function flushAll(): Promise<void> {
   const ids = Object.entries(useAnnotationStore.getState().docs)
     .filter(([, d]) => d?.dirty.size)
     .map(([id]) => id);
-  await Promise.all([...ids, ...inFlight.keys()].map((id) => saveNow(id)));
+  await Promise.all([...[...ids, ...inFlight.keys()].map((id) => saveNow(id)), flushForms()]);
 }
 
 let started = false;

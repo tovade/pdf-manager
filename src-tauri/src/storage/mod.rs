@@ -78,6 +78,23 @@ fn copy_into_library(paths: &Paths, src: &Path, file_name: &str) -> AppResult<Pa
     Ok(dest)
 }
 
+/// Moves a finished temp file to `dest`, replacing an existing file there (callers have
+/// confirmed overwriting). On failure `tmp` is removed, so nothing half-written is left.
+pub fn place_file(tmp: &Path, dest: &Path) -> AppResult<()> {
+    // On Windows, rename fails if the destination exists, so remove it first.
+    if dest.exists()
+        && let Err(e) = fs::remove_file(dest)
+    {
+        let _ = fs::remove_file(tmp);
+        return Err(e.into());
+    }
+    if let Err(e) = fs::rename(tmp, dest) {
+        let _ = fs::remove_file(tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 /// Imports one file. Duplicates (same content hash) are reported, not re-imported.
 pub fn import_file(
     conn: &Connection,

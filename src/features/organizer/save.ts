@@ -1,0 +1,53 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import { cancelSaves, flushAll } from "@/features/annotations/autosave";
+import { useAnnotationStore } from "@/features/annotations/store";
+import { commands, errorMessage, type ComposeRequest } from "@/lib/api";
+import { invalidateLibrary } from "@/lib/queries";
+import { useSelection } from "@/stores/selection";
+import { useUi } from "@/stores/ui";
+
+/** Saves the organized pages as a new document. Returns true if the dialog can close. */
+export async function saveComposed(qc: QueryClient, request: ComposeRequest): Promise<boolean> {
+  // Annotations are copied from the database, so pending edits must be saved first.
+  await flushAll();
+  const id = toast.loading(request.deleteSources ? "Saving and replacing…" : "Saving new PDF…");
+  try {
+    const result = await commands.composeDocument(request);
+    const created = result.document;
+    const { deletedIds } = result;
+    if (deletedIds.length) {
+      const ui = useUi.getState();
+      const wasOpen = deletedIds.some((d) => ui.openDocs.includes(d));
+      ui.closeDocuments(deletedIds);
+      cancelSaves(deletedIds);
+      useAnnotationStore.getState().forget(deletedIds);
+      useSelection.getState().clear();
+      // Replacing a document that was open: show its replacement instead.
+      if (wasOpen) ui.openDocument(created.id);
+    }
+    await invalidateLibrary(qc);
+
+    const open = { label: "Open", onClick: () => useUi.getState().openDocument(created.id) };
+    if (result.alreadyExisted) {
+      toast.info(`An identical PDF is already in your library: “${created.displayName}”`, {
+        id,
+        action: open,
+      });
+    } else if (result.notDeleted.length) {
+      toast.warning(`Saved “${created.displayName}”, but some originals couldn't be deleted`, {
+        id,
+        description: result.notDeleted.map((n) => `${n.name}: ${n.error.message}`).join("\n"),
+        duration: 15_000,
+        action: open,
+      });
+    } else {
+      toast.success(`Saved “${created.displayName}”`, { id, action: open });
+    }
+    return true;
+  } catch (error) {
+    toast.error("Couldn't save the PDF", { id, description: errorMessage(error) });
+    return false;
+  }
+}

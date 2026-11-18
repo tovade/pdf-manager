@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "fetch-pdfium": "bun scripts/fetch-pdfium.ts",
+    "fetch-ocr-models": "bun scripts/fetch-ocr-models.ts",
     "check:rust": "cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test",
     "fixtures": "bun scripts/make-fixtures.ts",
     "verify-export": "cd src-tauri && cargo test -- --ignored write_export_sample && cd .. && bun scripts/verify-export.ts"

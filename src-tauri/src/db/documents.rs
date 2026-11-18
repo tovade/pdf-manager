@@ -175,6 +175,20 @@ pub fn set_category(
     Ok(())
 }
 
+/// Restores the original timestamps of a document recreated from a backup.
+pub fn set_timestamps(
+    conn: &Connection,
+    id: &str,
+    created_at: i64,
+    updated_at: i64,
+) -> AppResult<()> {
+    conn.execute(
+        "UPDATE documents SET created_at = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, created_at, updated_at],
+    )?;
+    Ok(())
+}
+
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
     conn.execute("DELETE FROM documents WHERE id = ?1", [id])?;
     Ok(())
