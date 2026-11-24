@@ -1,4 +1,5 @@
 import type { Document, PageSpec } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 /** One page in the organizer: a page of a library document plus an extra rotation. */
 export interface OrganizerPage {
@@ -89,7 +90,7 @@ export function isUnchanged(pages: readonly OrganizerPage[], docs: readonly Sour
 
 /** Suggested name for the result. */
 export function defaultName(docs: readonly Pick<Document, "displayName">[], replace: boolean): string {
-  const first = docs[0]?.displayName ?? "Untitled";
+  const first = docs[0]?.displayName ?? t("organizer.untitled");
   if (replace && docs.length === 1) return first;
-  return docs.length > 1 ? `${first} (merged)` : `${first} (edited)`;
+  return t(docs.length > 1 ? "organizer.mergedName" : "organizer.editedName", { name: first });
 }

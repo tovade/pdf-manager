@@ -15,6 +15,7 @@ import { useAnnotationStore } from "@/features/annotations/store";
 import { cancelFormSaves } from "@/features/forms/autosave";
 import { useDocHistory } from "@/features/history/timeline";
 import { commands, errorMessage, isAppError, type Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { invalidateLibrary, queryKeys } from "@/lib/queries";
 import { queryClient } from "@/lib/query-client";
 import { useUi } from "@/stores/ui";
@@ -57,7 +58,7 @@ export async function openExternalPaths(paths: readonly string[]): Promise<void>
       useUi.getState().openDocument(doc.id);
     } catch (error) {
       const name = path.split(/[\\/]/).pop() ?? path;
-      toast.error(`Couldn't open “${name}”`, { description: errorMessage(error) });
+      toast.error(t("external.openFailed", { name }), { description: errorMessage(error) });
     }
   }
 }
@@ -65,10 +66,10 @@ export async function openExternalPaths(paths: readonly string[]): Promise<void>
 /** "Open PDF…": pick files to view and edit without importing them. */
 export async function pickAndOpenExternal(): Promise<void> {
   const picked = await open({
-    title: "Open PDF",
+    title: t("external.openTitle"),
     multiple: true,
     directory: false,
-    filters: [{ name: "PDF document", extensions: ["pdf"] }],
+    filters: [{ name: t("external.filterName"), extensions: ["pdf"] }],
   });
   if (picked) await openExternalPaths(picked);
 }
@@ -116,7 +117,7 @@ export async function discardExternal(id: string): Promise<void> {
   try {
     await commands.closeExternal(id);
   } catch (error) {
-    toast.error("Couldn't close the PDF", { description: errorMessage(error) });
+    toast.error(t("external.closeFailed"), { description: errorMessage(error) });
   }
 }
 
@@ -139,7 +140,7 @@ export async function requestCloseTab(id: string): Promise<void> {
 /** Saves an opened PDF to the library with its edits. The tab stays open (same id). */
 export async function saveExternalToLibrary(doc: Document): Promise<boolean> {
   await flushAll();
-  const toastId = toast.loading("Saving to library…");
+  const toastId = toast.loading(t("external.saving"));
   try {
     const saved = await commands.saveExternalToLibrary(doc.id, null);
     // Move it between the lists in one step so the open tab never sees it missing.
@@ -148,18 +149,21 @@ export async function saveExternalToLibrary(doc: Document): Promise<boolean> {
     );
     setExternalDocs((docs) => docs.filter((d) => d.id !== saved.id));
     await invalidateLibrary(queryClient);
-    toast.success(`Saved “${saved.displayName}” to your library`, { id: toastId });
+    toast.success(t("external.saved", { name: saved.displayName }), { id: toastId });
     return true;
   } catch (error) {
     if (isAppError(error) && error.kind === "alreadyInLibrary") {
       const existingId = error.message;
-      toast.info("This PDF is already in your library", {
+      toast.info(t("external.alreadyInLibrary"), {
         id: toastId,
-        description: "Your edits here weren't added to it. You can still export them.",
-        action: { label: "Open library copy", onClick: () => useUi.getState().openDocument(existingId) },
+        description: t("external.alreadyInLibraryDescription"),
+        action: {
+          label: t("external.openLibraryCopy"),
+          onClick: () => useUi.getState().openDocument(existingId),
+        },
       });
     } else {
-      toast.error("Couldn't save to library", { id: toastId, description: errorMessage(error) });
+      toast.error(t("external.saveFailed"), { id: toastId, description: errorMessage(error) });
     }
     return false;
   }

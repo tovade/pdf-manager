@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 
 import { commands, errorMessage, type Category, type CategoryInput, type Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 export const queryKeys = {
   documents: ["documents"] as const,
@@ -83,7 +84,7 @@ export function useDeleteCategory() {
     onSuccess: async () => {
       await Promise.all([qc.invalidateQueries({ queryKey: queryKeys.categories }), invalidateLibrary(qc)]);
     },
-    onError: toastError("Couldn't delete category"),
+    onError: toastError(t("categories.deleteFailed")),
   });
 }
 
@@ -106,7 +107,7 @@ export function useReorderCategories() {
     },
     onError: (error, _ids, ctx) => {
       if (ctx?.previous) qc.setQueryData(queryKeys.categories, ctx.previous);
-      toastError("Couldn't reorder categories")(error);
+      toastError(t("categories.reorderFailed"))(error);
     },
   });
 }
@@ -129,7 +130,7 @@ export function useMoveDocuments() {
     },
     onError: (error, _vars, ctx) => {
       if (ctx?.previous) qc.setQueryData(queryKeys.documents, ctx.previous);
-      toastError("Couldn't move PDFs")(error);
+      toastError(t("documents.moveFailed"))(error);
     },
     onSettled: () => invalidateLibrary(qc),
   });
@@ -162,6 +163,6 @@ export function useDeleteDocuments() {
   return useMutation({
     mutationFn: (ids: string[]) => commands.deleteDocuments(ids),
     onSettled: () => invalidateLibrary(qc),
-    onError: toastError("Couldn't delete"),
+    onError: toastError(t("documents.deleteFailed")),
   });
 }

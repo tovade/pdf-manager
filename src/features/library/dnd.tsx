@@ -15,7 +15,7 @@ import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useState, type ReactNode } from "react";
 
 import { useCategories, useDocuments, useMoveDocuments, useReorderCategories } from "@/lib/queries";
-import { pluralize } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { useSelection } from "@/stores/selection";
 
 import { dragDataOf, dropDataOf } from "./dnd-types";
@@ -54,7 +54,7 @@ function DocsOverlay({ ids }: { ids: string[] }) {
           {ids.length}
         </span>
       )}
-      <span className="sr-only">{pluralize(ids.length, "PDF")}</span>
+      <span className="sr-only">{t("common.pdfs", { count: ids.length })}</span>
     </div>
   );
 }
@@ -107,10 +107,12 @@ export function LibraryDnd({ children }: { children: ReactNode }) {
       accessibility={{
         announcements: {
           onDragStart: () =>
-            draggedDocs ? `Picked up ${pluralize(draggedDocs.length, "PDF")}` : "Picked up",
-          onDragOver: ({ over }) => (over ? "Over a category" : "Not over a drop target"),
-          onDragEnd: ({ over }) => (over ? "Dropped" : "Drop cancelled"),
-          onDragCancel: () => "Drag cancelled",
+            draggedDocs
+              ? t("library.dnd.pickedUp", { count: draggedDocs.length })
+              : t("library.dnd.pickedUpUnknown"),
+          onDragOver: ({ over }) => (over ? t("library.dnd.overCategory") : t("library.dnd.notOverTarget")),
+          onDragEnd: ({ over }) => (over ? t("library.dnd.dropped") : t("library.dnd.dropCancelled")),
+          onDragCancel: () => t("library.dnd.dragCancelled"),
         },
       }}
     >

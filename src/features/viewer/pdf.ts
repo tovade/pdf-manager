@@ -4,6 +4,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useState } from "react";
 
 import type { Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 import type { PageSize } from "./layout";
 
@@ -26,17 +27,14 @@ export type PdfState =
 export function describePdfError(error: unknown): { title: string; message: string } {
   const name = typeof error === "object" && error !== null && "name" in error ? String(error.name) : "";
   if (name === "PasswordException")
-    return {
-      title: "Password-protected PDF",
-      message: "This PDF is password-protected. Password-protected PDFs aren't supported yet.",
-    };
+    return { title: t("viewer.errors.passwordTitle"), message: t("viewer.errors.passwordMessage") };
   if (name === "InvalidPDFException")
-    return { title: "Can't open this PDF", message: "The file is damaged or isn't a valid PDF." };
+    return { title: t("viewer.errors.invalidTitle"), message: t("viewer.errors.invalidMessage") };
   if (name === "ResponseException" || name === "MissingPDFException")
-    return { title: "File not found", message: "The file for this PDF is missing from the library folder." };
+    return { title: t("viewer.errors.missingTitle"), message: t("viewer.errors.missingMessage") };
   return {
-    title: "Can't open this PDF",
-    message: error instanceof Error ? error.message : "An unknown error occurred while loading the file.",
+    title: t("viewer.errors.invalidTitle"),
+    message: error instanceof Error ? error.message : t("viewer.errors.unknownMessage"),
   };
 }
 

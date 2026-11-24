@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { cancelSaves, flushAll } from "@/features/annotations/autosave";
 import { useAnnotationStore } from "@/features/annotations/store";
 import { commands, errorMessage, type ComposeRequest } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { invalidateLibrary } from "@/lib/queries";
 import { useSelection } from "@/stores/selection";
 import { useUi } from "@/stores/ui";
@@ -12,7 +13,7 @@ import { useUi } from "@/stores/ui";
 export async function saveComposed(qc: QueryClient, request: ComposeRequest): Promise<boolean> {
   // Annotations are copied from the database, so pending edits must be saved first.
   await flushAll();
-  const id = toast.loading(request.deleteSources ? "Saving and replacing…" : "Saving new PDF…");
+  const id = toast.loading(request.deleteSources ? t("organizer.savingReplacing") : t("organizer.savingNew"));
   try {
     const result = await commands.composeDocument(request);
     const created = result.document;
@@ -29,25 +30,25 @@ export async function saveComposed(qc: QueryClient, request: ComposeRequest): Pr
     }
     await invalidateLibrary(qc);
 
-    const open = { label: "Open", onClick: () => useUi.getState().openDocument(created.id) };
+    const open = { label: t("common.open"), onClick: () => useUi.getState().openDocument(created.id) };
     if (result.alreadyExisted) {
-      toast.info(`An identical PDF is already in your library: “${created.displayName}”`, {
+      toast.info(t("organizer.identicalExists", { name: created.displayName }), {
         id,
         action: open,
       });
     } else if (result.notDeleted.length) {
-      toast.warning(`Saved “${created.displayName}”, but some originals couldn't be deleted`, {
+      toast.warning(t("organizer.savedNotDeleted", { name: created.displayName }), {
         id,
         description: result.notDeleted.map((n) => `${n.name}: ${n.error.message}`).join("\n"),
         duration: 15_000,
         action: open,
       });
     } else {
-      toast.success(`Saved “${created.displayName}”`, { id, action: open });
+      toast.success(t("organizer.saved", { name: created.displayName }), { id, action: open });
     }
     return true;
   } catch (error) {
-    toast.error("Couldn't save the PDF", { id, description: errorMessage(error) });
+    toast.error(t("organizer.saveFailed"), { id, description: errorMessage(error) });
     return false;
   }
 }

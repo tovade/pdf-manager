@@ -4,6 +4,7 @@ import { memo, useMemo, useRef } from "react";
 
 import type { Document } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { useCategories } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -50,7 +51,7 @@ const DocumentRow = memo(function DocumentRow({
         )}
         {doc.missing && (
           <span className="flex shrink-0 items-center gap-1 text-xs text-destructive">
-            <TriangleAlertIcon className="size-3.5" /> Missing
+            <TriangleAlertIcon className="size-3.5" aria-hidden /> {t("library.missing")}
           </span>
         )}
       </div>
@@ -86,17 +87,17 @@ export function DocumentList({ docs, order }: { docs: Document[]; order: readonl
         )}
         aria-hidden
       >
-        <span>Name</span>
-        <span className="hidden @xl:block">Category</span>
-        <span className="text-right">Pages</span>
-        <span className="text-right">Size</span>
-        <span className="hidden text-right @xl:block">Added</span>
+        <span>{t("library.columns.name")}</span>
+        <span className="hidden @xl:block">{t("library.columns.category")}</span>
+        <span className="text-right">{t("library.columns.pages")}</span>
+        <span className="text-right">{t("library.columns.size")}</span>
+        <span className="hidden text-right @xl:block">{t("library.columns.added")}</span>
       </div>
       <div
         ref={scrollRef}
         role="listbox"
         aria-multiselectable
-        aria-label="PDFs"
+        aria-label={t("library.pdfsLabel")}
         className="min-h-0 flex-1 overflow-y-auto px-2"
         onPointerDown={clearSelectionOnBackground}
         onKeyDown={listKeyHandler({

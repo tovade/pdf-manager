@@ -14,6 +14,7 @@ import { FormLayer } from "@/features/forms/form-layer";
 import { useDocumentForms } from "@/features/forms/use-document-forms";
 import { openOrganizer } from "@/features/organizer/store";
 import type { Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { useDocument } from "@/lib/queries";
 import { useLibraryActions } from "@/stores/library-actions";
 import { isMac } from "@/stores/selection";
@@ -42,18 +43,18 @@ function ViewerMessage({
   const setActiveTab = useUi((s) => s.setActiveTab);
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 bg-canvas p-8 text-center">
-      <FileWarningIcon className="size-10 text-muted-foreground" />
+      <FileWarningIcon className="size-10 text-muted-foreground" aria-hidden />
       <div className="space-y-1">
         <h2 className="font-medium">{title}</h2>
         <p className="max-w-md text-sm text-muted-foreground">{message}</p>
       </div>
       <div className="flex gap-2">
         <Button variant="outline" onClick={() => setActiveTab(LIBRARY_TAB)}>
-          Back to library
+          {t("viewer.backToLibrary")}
         </Button>
         {external ? (
           <Button variant="ghost" onClick={() => void requestCloseTab(docId)}>
-            Close
+            {t("common.close")}
           </Button>
         ) : (
           <Button
@@ -64,7 +65,7 @@ function ViewerMessage({
               openDialog({ kind: "delete", ids: [docId] });
             }}
           >
-            Remove from library…
+            {t("viewer.removeFromLibrary")}
           </Button>
         )}
       </div>
@@ -82,17 +83,17 @@ function ExternalActions({ doc }: { doc: Document }) {
       <Tooltip>
         <TooltipTrigger asChild>
           <Badge variant="outline" className="mr-1 hidden text-muted-foreground sm:inline-flex">
-            Not in library
+            {t("viewer.notInLibrary")}
           </Badge>
         </TooltipTrigger>
         <TooltipContent className="max-w-64">
-          Opened from {doc.path}. Edits are kept until you close it: save it to your library or export an
-          edited copy. The original file is never changed.
+          {t("viewer.notInLibraryTooltip", { path: doc.path })}
         </TooltipContent>
       </Tooltip>
       <Button
         size="sm"
         className="mr-1 h-8"
+        aria-label={t("viewer.saveToLibrary")}
         disabled={busy || doc.missing}
         onClick={() => {
           setBusy(true);
@@ -100,7 +101,7 @@ function ExternalActions({ doc }: { doc: Document }) {
         }}
       >
         <LibraryBigIcon />
-        <span className="hidden md:inline">Save to library</span>
+        <span className="hidden md:inline">{t("viewer.saveToLibrary")}</span>
       </Button>
     </>
   );
@@ -217,14 +218,14 @@ export function Viewer({ docId }: { docId: string }) {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Organize pages"
+                aria-label={t("viewer.organizePages")}
                 disabled={doc.missing}
                 onClick={() => openOrganizer([doc.id])}
               >
                 <LayoutGridIcon />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Organize pages</TooltipContent>
+            <TooltipContent>{t("viewer.organizePages")}</TooltipContent>
           </Tooltip>
         )}
         <ExportMenu doc={doc} />
@@ -253,9 +254,11 @@ export function Viewer({ docId }: { docId: string }) {
           ) : (
             <div
               className="flex h-full items-center justify-center gap-2 bg-canvas text-sm text-muted-foreground"
+              role="status"
               aria-busy
             >
-              <Loader2Icon className="size-4 animate-spin" /> Opening {doc.displayName}…
+              <Loader2Icon className="size-4 animate-spin" aria-hidden />{" "}
+              {t("viewer.opening", { name: doc.displayName })}
             </div>
           )}
         </div>

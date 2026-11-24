@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from "react";
 
 import { errorMessage, type Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { conflictMessage, nameKey, validateDisplayName } from "@/lib/names";
 import { useDocuments, useRenameDocument } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -74,7 +75,7 @@ export function InlineRename({ doc, className }: { doc: Document; className?: st
       <input
         ref={ref}
         value={value}
-        aria-label="New name"
+        aria-label={t("library.renameField")}
         aria-invalid={error !== null}
         aria-describedby={error ? errorId : undefined}
         spellCheck={false}

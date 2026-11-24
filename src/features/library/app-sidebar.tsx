@@ -29,7 +29,8 @@ import {
 } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Category } from "@/lib/api";
-import { formatBytes, pluralize } from "@/lib/format";
+import { formatBytes } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { useCategories, useDeleteCategory, useDocuments, useReorderCategories } from "@/lib/queries";
 import { useUi, type LibraryView } from "@/stores/ui";
 
@@ -106,12 +107,12 @@ export function AppSidebar() {
       <SidebarHeader className="px-4 pt-4 pb-2">
         <div className="flex items-center gap-2 font-semibold tracking-tight">
           <img src={logoUrl} alt="" className="size-7" draggable={false} />
-          PDFShelf
+          {t("app.name")}
         </div>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Library</SidebarGroupLabel>
+          <SidebarGroupLabel>{t("library.title")}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -120,13 +121,13 @@ export function AppSidebar() {
                   onClick={() => setView({ kind: "all" })}
                 >
                   <LibraryIcon />
-                  <span>All PDFs</span>
+                  <span>{t("library.allPdfs")}</span>
                 </SidebarMenuButton>
                 <SidebarMenuBadge>{counts.all}</SidebarMenuBadge>
               </SidebarMenuItem>
               <DroppableViewItem
                 icon={InboxIcon}
-                label="Uncategorized"
+                label={t("library.uncategorized")}
                 count={counts.uncategorized}
                 active={sameView(view, { kind: "uncategorized" })}
                 onSelect={() => setView({ kind: "uncategorized" })}
@@ -136,14 +137,17 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel>Categories</SidebarGroupLabel>
+          <SidebarGroupLabel>{t("library.categories")}</SidebarGroupLabel>
           <Tooltip>
             <TooltipTrigger asChild>
-              <SidebarGroupAction aria-label="New category" onClick={() => setDialog({ open: true })}>
+              <SidebarGroupAction
+                aria-label={t("library.newCategory")}
+                onClick={() => setDialog({ open: true })}
+              >
                 <PlusIcon />
               </SidebarGroupAction>
             </TooltipTrigger>
-            <TooltipContent side="right">New category</TooltipContent>
+            <TooltipContent side="right">{t("library.newCategory")}</TooltipContent>
           </Tooltip>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -175,7 +179,7 @@ export function AppSidebar() {
                     className="text-muted-foreground"
                   >
                     <PlusIcon />
-                    <span>New category</span>
+                    <span>{t("library.newCategory")}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               )}
@@ -185,7 +189,10 @@ export function AppSidebar() {
       </SidebarContent>
       <SidebarFooter className="flex-row items-center justify-between py-2 pr-2 pl-4 text-xs text-muted-foreground">
         <span>
-          {pluralize(counts.all, "PDF")} · {formatBytes(counts.bytes)}
+          {t("library.footer", {
+            pdfs: t("common.pdfs", { count: counts.all }),
+            size: formatBytes(counts.bytes),
+          })}
         </span>
         <BackupMenu />
       </SidebarFooter>
@@ -198,17 +205,17 @@ export function AppSidebar() {
       <AlertDialog open={toDelete !== null} onOpenChange={(open) => !open && setToDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{toDelete?.name}”?</AlertDialogTitle>
+            <AlertDialogTitle>{t("categories.deleteTitle", { name: toDelete?.name ?? "" })}</AlertDialogTitle>
             <AlertDialogDescription>
               {deleteCount > 0
-                ? `The ${pluralize(deleteCount, "PDF")} in this category will move to Uncategorized. No files are deleted.`
-                : "This category is empty."}
+                ? t("categories.deleteNonEmpty", { count: deleteCount })
+                : t("categories.deleteEmpty")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={confirmDelete}>
-              Delete category
+              {t("categories.deleteConfirm")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

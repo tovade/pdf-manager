@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import type { Annotation, AnnotationPayload } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { CSS_PER_PT } from "@/features/viewer/layout";
 import type { PageInfo } from "@/features/viewer/pdf";
 
@@ -423,7 +424,7 @@ export const AnnotationLayer = memo(function AnnotationLayer({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onDoubleClick={onDoubleClick}
-        aria-label={`Annotations on page ${pageIndex + 1}`}
+        aria-label={t("annotations.layer", { number: pageIndex + 1 })}
         role="group"
       >
         <g transform={`matrix(${matrix.join(" ")})`}>

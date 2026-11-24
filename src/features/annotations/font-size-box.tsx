@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from "./shapes";
@@ -59,7 +60,7 @@ export function FontSizeBox({ value, onChange }: { value: number | null; onChang
       <Tooltip>
         <TooltipTrigger asChild>
           <Input
-            aria-label="Font size"
+            aria-label={t("annotations.fontSize")}
             inputMode="decimal"
             value={draft}
             placeholder="–"
@@ -86,14 +87,14 @@ export function FontSizeBox({ value, onChange }: { value: number | null; onChang
             className="h-7 w-12 rounded-r-none px-1.5 text-center tabular-nums md:text-xs"
           />
         </TooltipTrigger>
-        <TooltipContent>Font size</TooltipContent>
+        <TooltipContent>{t("annotations.fontSize")}</TooltipContent>
       </Tooltip>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             variant="outline"
             size="icon-sm"
-            aria-label="Font size presets"
+            aria-label={t("annotations.fontSizePresets")}
             className="h-7 w-5 rounded-l-none border-l-0"
           >
             <ChevronDownIcon className="size-3" />

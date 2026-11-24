@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { exportCopy } from "@/features/viewer/export";
 import type { Document } from "@/lib/api";
-import { pluralize } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 
 import {
@@ -27,7 +27,7 @@ import {
 function CloseDialog({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const doc = externalDoc(id);
-  const name = doc?.displayName ?? "this PDF";
+  const name = doc?.displayName ?? t("external.thisPdf");
 
   // After a successful export the edits are no longer needed; after saving to the library
   // they live on there, so only the tab closes.
@@ -47,11 +47,8 @@ function CloseDialog({ id }: { id: string }) {
     <AlertDialog open onOpenChange={(open) => !open && !busy && dismissPrompt()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Keep your changes to “{name}”?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This PDF isn’t in your library, so its annotations and form entries will be lost when you close
-            it. The original file is never changed.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{t("external.closeTitle", { name })}</AlertDialogTitle>
+          <AlertDialogDescription>{t("external.closeDescription")}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter className="sm:justify-between">
           <Button
@@ -63,24 +60,24 @@ function CloseDialog({ id }: { id: string }) {
               void discardExternal(id);
             }}
           >
-            Discard
+            {t("external.discard")}
           </Button>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
             <Button variant="outline" disabled={busy} onClick={dismissPrompt}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               variant="outline"
               disabled={busy || !doc}
               onClick={() => run(exportCopy, () => discardExternal(id))}
             >
-              Export…
+              {t("external.exportEllipsis")}
             </Button>
             <Button
               disabled={busy || !doc}
               onClick={() => run(saveExternalToLibrary, () => useUi.getState().closeDocument(id))}
             >
-              Save to library
+              {t("external.saveToLibrary")}
             </Button>
           </div>
         </AlertDialogFooter>
@@ -94,18 +91,15 @@ function QuitDialog({ count }: { count: number }) {
     <AlertDialog open onOpenChange={(open) => !open && dismissPrompt()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Quit and lose your changes?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {count === 1 ? "An opened PDF has" : `${pluralize(count, "opened PDF")} have`} edits that aren’t
-            saved to your library or exported. They’ll be lost if you quit now.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{t("external.quitTitle")}</AlertDialogTitle>
+          <AlertDialogDescription>{t("external.quitDescription", { count })}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <Button variant="outline" onClick={dismissPrompt}>
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button variant="destructive" onClick={() => void getCurrentWindow().destroy()}>
-            Quit anyway
+            {t("external.quitAnyway")}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { t } from "@/lib/i18n";
 
 import { ThemeContext, useTheme, type ResolvedTheme, type ThemePreference } from "./theme-context";
 
@@ -69,23 +70,23 @@ export function ThemeToggle() {
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Theme">
+            <Button variant="ghost" size="icon" aria-label={t("theme.label")}>
               <Icon />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>Theme</TooltipContent>
+        <TooltipContent>{t("theme.label")}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup value={preference} onValueChange={(v) => setPreference(v as ThemePreference)}>
           <DropdownMenuRadioItem value="system">
-            <MonitorIcon /> System
+            <MonitorIcon /> {t("theme.system")}
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="light">
-            <SunIcon /> Light
+            <SunIcon /> {t("theme.light")}
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="dark">
-            <MoonIcon /> Dark
+            <MoonIcon /> {t("theme.dark")}
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>

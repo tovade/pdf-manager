@@ -3,12 +3,12 @@ import { toast } from "sonner";
 
 import { flushAll } from "@/features/annotations/autosave";
 import { commands, errorMessage, isAppError, type Document, type OcrProgress } from "@/lib/api";
-import { pluralize } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { invalidateLibrary } from "@/lib/queries";
 import { queryClient } from "@/lib/query-client";
 import { useUi } from "@/stores/ui";
 
-const cancel = { label: "Cancel", onClick: () => void commands.cancelOcr() };
+const cancel = { label: t("common.cancel"), onClick: () => void commands.cancelOcr() };
 
 /**
  * Recognizes the text of a scanned PDF and adds a searchable copy ("Name (OCR)") next to it.
@@ -17,14 +17,14 @@ const cancel = { label: "Cancel", onClick: () => void commands.cancelOcr() };
 export async function makeSearchable(doc: Document, force = false): Promise<void> {
   // Annotations and form values are copied from the database.
   await flushAll();
-  const id = toast.loading("Recognizing text…", { description: doc.displayName, action: cancel });
+  const id = toast.loading(t("ocr.recognizing"), { description: doc.displayName, action: cancel });
   const progress = new Channel<OcrProgress>();
   progress.onmessage = (p) => {
     if (p.done >= p.total) {
-      toast.loading("Saving searchable copy…", { id, description: doc.displayName, action: undefined });
+      toast.loading(t("ocr.saving"), { id, description: doc.displayName, action: undefined });
       return;
     }
-    toast.loading(`Recognizing text: page ${String(p.done + 1)} of ${String(p.total)}`, {
+    toast.loading(t("ocr.progress", { current: p.done + 1, total: p.total }), {
       id,
       description: doc.displayName,
       action: cancel,
@@ -35,35 +35,37 @@ export async function makeSearchable(doc: Document, force = false): Promise<void
     await invalidateLibrary(queryClient);
     const created = result.document;
     if (!created) {
-      toast.info("This PDF is already searchable", {
+      toast.info(t("ocr.alreadySearchable"), {
         id,
-        description: "Every page already has text.",
-        action: { label: "Recognize anyway", onClick: () => void makeSearchable(doc, true) },
+        description: t("ocr.alreadySearchableDescription"),
+        action: { label: t("ocr.recognizeAnyway"), onClick: () => void makeSearchable(doc, true) },
         duration: 10_000,
       });
       return;
     }
-    const open = { label: "Open", onClick: () => useUi.getState().openDocument(created.id) };
+    const open = { label: t("common.open"), onClick: () => useUi.getState().openDocument(created.id) };
     if (result.alreadyExisted) {
-      toast.info(`A searchable copy is already in your library: “${created.displayName}”`, {
+      toast.info(t("ocr.copyExists", { name: created.displayName }), {
         id,
         action: open,
       });
       return;
     }
-    const skipped = result.pagesSkipped
-      ? ` · ${pluralize(result.pagesSkipped, "page")} already had text`
-      : "";
-    toast.success(`Saved “${created.displayName}”`, {
+    const skipped = result.pagesSkipped ? t("ocr.skipped", { count: result.pagesSkipped }) : "";
+    toast.success(t("ocr.saved", { name: created.displayName }), {
       id,
-      description: `${pluralize(result.pagesRecognized, "page")} recognized, ${pluralize(result.words, "word")}${skipped}`,
+      description:
+        t("ocr.recognized", {
+          count: result.pagesRecognized,
+          words: t("ocr.words", { count: result.words }),
+        }) + skipped,
       action: open,
     });
   } catch (error) {
     if (isAppError(error) && error.kind === "cancelled") {
-      toast.info("Text recognition cancelled", { id, description: doc.displayName, action: undefined });
+      toast.info(t("ocr.cancelled"), { id, description: doc.displayName, action: undefined });
     } else {
-      toast.error("Couldn't recognize the text", { id, description: errorMessage(error), action: undefined });
+      toast.error(t("ocr.failed"), { id, description: errorMessage(error), action: undefined });
     }
   }
 }

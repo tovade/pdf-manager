@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage, type Category } from "@/lib/api";
+import { colorName, t, tMaybe } from "@/lib/i18n";
 import { useCreateCategory, useUpdateCategory } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
@@ -57,13 +58,13 @@ function CategoryForm({ category, onDone }: { category?: Category; onDone: () =>
   return (
     <form onSubmit={(e) => void submit(e)} className="grid gap-5">
       <div className="grid gap-2">
-        <Label htmlFor={nameId}>Name</Label>
+        <Label htmlFor={nameId}>{t("common.name")}</Label>
         <Input
           id={nameId}
           value={name}
           autoFocus
           maxLength={60}
-          placeholder="e.g. Taxes"
+          placeholder={t("categories.dialog.namePlaceholder")}
           aria-invalid={error !== null}
           aria-describedby={error ? errorId : undefined}
           onChange={(e) => {
@@ -79,15 +80,16 @@ function CategoryForm({ category, onDone }: { category?: Category; onDone: () =>
       </div>
 
       <fieldset className="grid gap-2">
-        <legend className="mb-2 text-sm font-medium">Color</legend>
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Color">
+        <legend className="mb-2 text-sm font-medium">{t("common.color")}</legend>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("common.color")}>
           {CATEGORY_COLORS.map((c) => (
             <button
               key={c}
               type="button"
               role="radio"
               aria-checked={color === c}
-              aria-label={c}
+              aria-label={colorName(c)}
+              title={colorName(c)}
               onClick={() => setColor(c)}
               className="flex size-7 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               style={{ backgroundColor: c }}
@@ -105,21 +107,22 @@ function CategoryForm({ category, onDone }: { category?: Category; onDone: () =>
               color === null && "border-primary bg-selection",
             )}
           >
-            None
+            {t("common.none")}
           </button>
         </div>
       </fieldset>
 
       <fieldset className="grid gap-2">
-        <legend className="mb-2 text-sm font-medium">Icon</legend>
-        <div className="grid grid-cols-7 gap-1.5" role="radiogroup" aria-label="Icon">
+        <legend className="mb-2 text-sm font-medium">{t("common.icon")}</legend>
+        <div className="grid grid-cols-7 gap-1.5" role="radiogroup" aria-label={t("common.icon")}>
           {Object.entries(CATEGORY_ICONS).map(([key, Icon]) => (
             <button
               key={key}
               type="button"
               role="radio"
               aria-checked={icon === key}
-              aria-label={key.replace("-", " ")}
+              aria-label={tMaybe(`categories.icons.${key}`) ?? key.replace("-", " ")}
+              title={tMaybe(`categories.icons.${key}`) ?? key.replace("-", " ")}
               onClick={() => setIcon(key)}
               className={cn(
                 "flex aspect-square items-center justify-center rounded-md border outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
@@ -134,10 +137,10 @@ function CategoryForm({ category, onDone }: { category?: Category; onDone: () =>
 
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onDone}>
-          Cancel
+          {t("common.cancel")}
         </Button>
         <Button type="submit" disabled={pending || !name.trim()}>
-          {category ? "Save" : "Create"}
+          {category ? t("common.save") : t("common.create")}
         </Button>
       </DialogFooter>
     </form>
@@ -149,9 +152,11 @@ export function CategoryDialog({ open, onOpenChange, category }: CategoryDialogP
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{category ? "Edit category" : "New category"}</DialogTitle>
+          <DialogTitle>
+            {category ? t("categories.dialog.editTitle") : t("categories.dialog.newTitle")}
+          </DialogTitle>
           <DialogDescription>
-            {category ? "Change the name, color or icon." : "Group related PDFs together."}
+            {category ? t("categories.dialog.editDescription") : t("categories.dialog.newDescription")}
           </DialogDescription>
         </DialogHeader>
         {/* Remount per open so the form starts fresh. */}

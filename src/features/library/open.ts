@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 
 import type { Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 
 /** Opening more than this many tabs at once asks the user to narrow the selection. */
@@ -11,12 +12,12 @@ export function openDocuments(docs: readonly Document[]): void {
   const available = docs.filter((d) => !d.missing);
   if (available.length < docs.length) {
     const missing = docs.find((d) => d.missing);
-    toast.error("File missing", {
-      description: `The file for “${missing?.displayName ?? ""}” is no longer in the library folder.`,
+    toast.error(t("library.openMissingTitle"), {
+      description: t("library.openMissingDescription", { name: missing?.displayName ?? "" }),
     });
   }
   if (available.length > MAX_OPEN_AT_ONCE) {
-    toast.info(`Select up to ${MAX_OPEN_AT_ONCE} PDFs to open at once.`);
+    toast.info(t("library.openTooMany", { count: MAX_OPEN_AT_ONCE }));
     return;
   }
   const { openDocument } = useUi.getState();

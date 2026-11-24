@@ -3,6 +3,7 @@ import { memo, useEffect, useRef } from "react";
 
 import { thumbnailUrl } from "@/features/library/thumbnail-url";
 import type { Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import type { PageInfo } from "./pdf";
@@ -29,7 +30,7 @@ const RailItem = memo(function RailItem({
     <button
       type="button"
       onClick={() => onSelect(index)}
-      aria-label={`Page ${index + 1}`}
+      aria-label={t("viewer.page", { number: index + 1 })}
       aria-current={current ? "page" : undefined}
       className="group flex w-full flex-col items-center gap-1 rounded-md py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
@@ -50,6 +51,7 @@ const RailItem = memo(function RailItem({
         />
       </span>
       <span
+        aria-hidden
         className={cn(
           "rounded px-1.5 text-[11px] tabular-nums",
           current ? "bg-primary font-medium text-primary-foreground" : "text-muted-foreground",
@@ -93,7 +95,7 @@ export function ThumbnailRail({
   return (
     <nav
       ref={scrollRef}
-      aria-label="Pages"
+      aria-label={t("viewer.pagesNav")}
       className="h-full w-40 shrink-0 overflow-y-auto border-r bg-sidebar px-2"
     >
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>

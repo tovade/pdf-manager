@@ -7,23 +7,27 @@ import { flushAll } from "@/features/annotations/autosave";
 import { useAnnotationStore } from "@/features/annotations/store";
 import { useFormStore } from "@/features/forms/store";
 import { commands, errorMessage, type BackupIssue, type BackupProgress } from "@/lib/api";
-import { formatBytes, pluralize } from "@/lib/format";
+import { formatBytes } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { invalidateLibrary, queryKeys } from "@/lib/queries";
 
 const EXTENSION = "pdfshelf-backup";
 
-function progressChannel(toastId: string | number, verb: string): Channel<BackupProgress> {
+function progressChannel(
+  toastId: string | number,
+  message: (current: number, total: number) => string,
+): Channel<BackupProgress> {
   const channel = new Channel<BackupProgress>();
   channel.onmessage = (p) => {
     if (p.done >= p.total) return;
-    toast.loading(`${verb} ${p.done + 1} of ${p.total}…`, { id: toastId, description: p.name });
+    toast.loading(message(p.done + 1, p.total), { id: toastId, description: p.name });
   };
   return channel;
 }
 
 function issueLines(issues: readonly BackupIssue[], max = 4): string[] {
   const lines = issues.slice(0, max).map((i) => `${i.name}: ${i.error.message}`);
-  if (issues.length > max) lines.push(`…and ${issues.length - max} more`);
+  if (issues.length > max) lines.push(t("common.andMore", { count: issues.length - max }));
   return lines;
 }
 
@@ -38,26 +42,33 @@ export async function backUpLibrary(): Promise<void> {
   // Unsaved annotation edits belong in the backup.
   await flushAll();
   const dest = await save({
-    title: "Back up library",
-    defaultPath: `PDFShelf backup ${today()}.${EXTENSION}`,
-    filters: [{ name: "PDFShelf backup", extensions: [EXTENSION] }],
+    title: t("backup.saveTitle"),
+    defaultPath: `${t("backup.fileName", { date: today() })}.${EXTENSION}`,
+    filters: [{ name: t("backup.filterName"), extensions: [EXTENSION] }],
   });
   if (!dest) return;
-  const id = toast.loading("Backing up…");
+  const id = toast.loading(t("backup.backingUp"));
   try {
-    const report = await commands.createBackup(dest, progressChannel(id, "Backing up"));
-    const summary = `${pluralize(report.documents, "PDF")}, ${pluralize(report.categories, "category", "categories")} · ${formatBytes(report.sizeBytes)}`;
+    const report = await commands.createBackup(
+      dest,
+      progressChannel(id, (current, total) => t("backup.backingUpProgress", { current, total })),
+    );
+    const summary = t("backup.summary", {
+      pdfs: t("common.pdfs", { count: report.documents }),
+      categories: t("backup.categories", { count: report.categories }),
+      size: formatBytes(report.sizeBytes),
+    });
     if (report.skipped.length) {
-      toast.warning(`Backed up, but ${pluralize(report.skipped.length, "PDF")} couldn't be included`, {
+      toast.warning(t("backup.skipped", { count: report.skipped.length }), {
         id,
         description: [summary, ...issueLines(report.skipped)].join("\n"),
         duration: 15_000,
       });
     } else {
-      toast.success("Library backed up", { id, description: `${summary}\n${report.path}` });
+      toast.success(t("backup.done"), { id, description: `${summary}\n${report.path}` });
     }
   } catch (error) {
-    toast.error("Backup failed", { id, description: errorMessage(error) });
+    toast.error(t("backup.failed"), { id, description: errorMessage(error) });
   }
 }
 
@@ -66,8 +77,8 @@ export async function pickBackupFile(): Promise<string | null> {
   const picked = await open({
     multiple: false,
     directory: false,
-    title: "Restore from backup",
-    filters: [{ name: "PDFShelf backup", extensions: [EXTENSION] }],
+    title: t("backup.restoreTitle"),
+    filters: [{ name: t("backup.filterName"), extensions: [EXTENSION] }],
   });
   return picked ?? null;
 }
@@ -78,9 +89,12 @@ export async function pickBackupFile(): Promise<string | null> {
  */
 export async function restoreLibrary(qc: QueryClient, src: string): Promise<void> {
   await flushAll();
-  const id = toast.loading("Restoring…");
+  const id = toast.loading(t("backup.restoring"));
   try {
-    const summary = await commands.restoreBackup(src, progressChannel(id, "Restoring"));
+    const summary = await commands.restoreBackup(
+      src,
+      progressChannel(id, (current, total) => t("backup.restoringProgress", { current, total })),
+    );
 
     await Promise.all([invalidateLibrary(qc), qc.invalidateQueries({ queryKey: queryKeys.categories })]);
     const store = useAnnotationStore.getState();
@@ -101,30 +115,27 @@ export async function restoreLibrary(qc: QueryClient, src: string): Promise<void
     );
 
     const parts = [
-      summary.imported && `${pluralize(summary.imported, "PDF")} added`,
-      summary.categoriesCreated && `${pluralize(summary.categoriesCreated, "category", "categories")} added`,
-      summary.annotationsAdded && `${pluralize(summary.annotationsAdded, "annotation")} added`,
-      summary.duplicates && `${pluralize(summary.duplicates, "PDF")} already in your library`,
+      summary.imported && t("backup.pdfsAdded", { count: summary.imported }),
+      summary.categoriesCreated && t("backup.categoriesAdded", { count: summary.categoriesCreated }),
+      summary.annotationsAdded && t("backup.annotationsAdded", { count: summary.annotationsAdded }),
+      summary.duplicates && t("backup.duplicates", { count: summary.duplicates }),
     ].filter(Boolean);
     const description = [parts.join(" · "), ...issueLines(summary.failed)].filter(Boolean).join("\n");
     if (summary.failed.length) {
-      toast.warning(
-        `Restored, but ${summary.failed.length} item${summary.failed.length === 1 ? "" : "s"} failed`,
-        {
-          id,
-          description,
-          duration: 15_000,
-        },
-      );
-    } else if (summary.imported || summary.categoriesCreated || summary.annotationsAdded) {
-      toast.success("Backup restored", { id, description });
-    } else {
-      toast.info("Nothing new to restore", {
+      toast.warning(t("backup.restorePartial", { count: summary.failed.length }), {
         id,
-        description: "Everything in the backup is already in your library.",
+        description,
+        duration: 15_000,
+      });
+    } else if (summary.imported || summary.categoriesCreated || summary.annotationsAdded) {
+      toast.success(t("backup.restored"), { id, description });
+    } else {
+      toast.info(t("backup.nothingNew"), {
+        id,
+        description: t("backup.nothingNewDescription"),
       });
     }
   } catch (error) {
-    toast.error("Restore failed", { id, description: errorMessage(error) });
+    toast.error(t("backup.restoreFailed"), { id, description: errorMessage(error) });
   }
 }

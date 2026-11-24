@@ -8,7 +8,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -22,11 +22,15 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ariaKeyshortcuts, type Combo } from "@/features/shortcuts/keys";
+import { LabelWithShortcut } from "@/features/shortcuts/shortcut-keys";
+import { SHORTCUTS } from "@/features/shortcuts/shortcuts";
+import { toolbarKeyDown } from "@/lib/a11y";
+import { t } from "@/lib/i18n";
 import { isMac } from "@/stores/selection";
 
 import type { FitMode } from "./layout";
 
-const MOD = isMac ? "⌘" : "Ctrl+";
 const PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 function IconButton({
@@ -37,7 +41,7 @@ function IconButton({
   children,
 }: {
   label: string;
-  shortcut?: string;
+  shortcut?: Combo;
   onClick: () => void;
   disabled?: boolean;
   children: ReactNode;
@@ -45,13 +49,19 @@ function IconButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick} disabled={disabled}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          aria-keyshortcuts={shortcut && ariaKeyshortcuts(shortcut, isMac)}
+          onClick={onClick}
+          disabled={disabled}
+        >
           {children}
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        {label}
-        {shortcut && <span className="ml-2 text-muted-foreground">{shortcut}</span>}
+        <LabelWithShortcut label={label} combo={shortcut} />
       </TooltipContent>
     </Tooltip>
   );
@@ -60,6 +70,7 @@ function IconButton({
 /** Page number field: shows the current page, accepts a typed page on Enter. */
 function PageField({ page, count, onGo }: { page: number; count: number; onGo: (index: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const countId = useId();
   const commit = () => {
     if (draft === null) return;
     const n = Number.parseInt(draft, 10);
@@ -71,7 +82,8 @@ function PageField({ page, count, onGo }: { page: number; count: number; onGo: (
       <Input
         value={draft ?? String(page + 1)}
         inputMode="numeric"
-        aria-label="Page number"
+        aria-label={t("viewer.pageNumber")}
+        aria-describedby={countId}
         className="h-7 w-12 px-1.5 text-center tabular-nums"
         onFocus={(e) => {
           setDraft(String(page + 1));
@@ -89,7 +101,12 @@ function PageField({ page, count, onGo }: { page: number; count: number; onGo: (
           }
         }}
       />
-      <span className="text-muted-foreground tabular-nums">/ {count}</span>
+      <span className="text-muted-foreground tabular-nums" aria-hidden>
+        / {count}
+      </span>
+      <span id={countId} className="sr-only">
+        {t("viewer.pageOf", { count })}
+      </span>
     </div>
   );
 }
@@ -115,7 +132,8 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
   return (
     <div
       role="toolbar"
-      aria-label="Viewer"
+      aria-label={t("viewer.toolbar")}
+      onKeyDown={toolbarKeyDown}
       className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b bg-background px-2"
     >
       <Tooltip>
@@ -124,21 +142,25 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
             size="sm"
             pressed={p.showThumbnails}
             onPressedChange={p.onToggleThumbnails}
-            aria-label="Page thumbnails"
+            aria-label={t("viewer.thumbnails")}
           >
             <PanelLeftIcon />
           </Toggle>
         </TooltipTrigger>
-        <TooltipContent>Page thumbnails</TooltipContent>
+        <TooltipContent>{t("viewer.thumbnails")}</TooltipContent>
       </Tooltip>
       <Separator orientation="vertical" className="mx-1 h-5" />
 
-      <IconButton label="Previous page" onClick={() => p.onGoToPage(p.page - 1)} disabled={p.page <= 0}>
+      <IconButton
+        label={t("viewer.previousPage")}
+        onClick={() => p.onGoToPage(p.page - 1)}
+        disabled={p.page <= 0}
+      >
         <ChevronLeftIcon />
       </IconButton>
       <PageField page={p.page} count={p.pageCount} onGo={p.onGoToPage} />
       <IconButton
-        label="Next page"
+        label={t("viewer.nextPage")}
         onClick={() => p.onGoToPage(p.page + 1)}
         disabled={p.page >= p.pageCount - 1}
       >
@@ -146,7 +168,7 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
       </IconButton>
       <Separator orientation="vertical" className="mx-1 h-5" />
 
-      <IconButton label="Zoom out" shortcut={`${MOD}−`} onClick={p.onZoomOut}>
+      <IconButton label={t("viewer.zoomOut")} shortcut={SHORTCUTS.zoomOut} onClick={p.onZoomOut}>
         <ZoomOutIcon />
       </IconButton>
       <DropdownMenu>
@@ -155,7 +177,7 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
             variant="ghost"
             size="sm"
             className="w-20 justify-between tabular-nums"
-            aria-label="Zoom level"
+            aria-label={t("viewer.zoomLevel", { percent: `${String(Math.round(p.zoom * 100))}%` })}
           >
             {Math.round(p.zoom * 100)}%
             <ChevronDownIcon className="opacity-60" />
@@ -163,10 +185,10 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-40">
           <DropdownMenuItem onSelect={() => p.onFit("width")}>
-            <MoveHorizontalIcon /> Fit width
+            <MoveHorizontalIcon /> {t("viewer.fitWidth")}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => p.onFit("page")}>
-            <ScanIcon /> Fit page
+            <ScanIcon /> {t("viewer.fitPage")}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           {PRESETS.map((z) => (
@@ -176,7 +198,7 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-      <IconButton label="Zoom in" shortcut={`${MOD}+`} onClick={p.onZoomIn}>
+      <IconButton label={t("viewer.zoomIn")} shortcut={SHORTCUTS.zoomIn} onClick={p.onZoomIn}>
         <ZoomInIcon />
       </IconButton>
       <Tooltip>
@@ -185,13 +207,14 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
             size="sm"
             pressed={p.fit === "width"}
             onPressedChange={() => p.onFit("width")}
-            aria-label="Fit width"
+            aria-label={t("viewer.fitWidth")}
+            aria-keyshortcuts={ariaKeyshortcuts(SHORTCUTS.fitWidth, isMac)}
           >
             <MoveHorizontalIcon />
           </Toggle>
         </TooltipTrigger>
         <TooltipContent>
-          Fit width <span className="ml-2 text-muted-foreground">{MOD}0</span>
+          <LabelWithShortcut label={t("viewer.fitWidth")} combo={SHORTCUTS.fitWidth} />
         </TooltipContent>
       </Tooltip>
 

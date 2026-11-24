@@ -39,7 +39,8 @@ import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { thumbnailUrl } from "@/features/library/thumbnail-url";
 import type { Document } from "@/lib/api";
-import { pluralize } from "@/lib/format";
+import { toolbarKeyDown } from "@/lib/a11y";
+import { t } from "@/lib/i18n";
 import { useDocuments } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { isMac } from "@/stores/selection";
@@ -124,7 +125,7 @@ function PageCard({
       {...attributes}
       {...listeners}
       onClick={onClick}
-      aria-label={`Page ${String(position)}`}
+      aria-label={t("organizer.page", { number: position })}
       aria-selected={selected}
       className={cn(
         "group relative flex cursor-grab flex-col gap-1.5 rounded-lg p-1.5 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -137,6 +138,7 @@ function PageCard({
         <img
           src={thumbnailUrl(doc, page.pageIndex, THUMB_WIDTH)}
           alt=""
+          aria-hidden
           draggable={false}
           loading="lazy"
           decoding="async"
@@ -145,21 +147,31 @@ function PageCard({
         />
       </div>
       <div className="absolute top-2.5 right-2.5 flex gap-0.5 rounded-md bg-background/90 opacity-0 shadow-sm transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-        <Button variant="ghost" size="icon-xs" aria-label="Rotate left" onClick={act(() => onRotate(-90))}>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("organizer.rotateLeft")}
+          onClick={act(() => onRotate(-90))}
+        >
           <RotateCcwIcon />
         </Button>
-        <Button variant="ghost" size="icon-xs" aria-label="Rotate right" onClick={act(() => onRotate(90))}>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("organizer.rotateRight")}
+          onClick={act(() => onRotate(90))}
+        >
           <RotateCwIcon />
         </Button>
-        <Button variant="ghost" size="icon-xs" aria-label="Remove page" onClick={act(onRemove)}>
+        <Button variant="ghost" size="icon-xs" aria-label={t("organizer.removePage")} onClick={act(onRemove)}>
           <Trash2Icon />
         </Button>
       </div>
-      <div className="min-w-0 text-center text-xs leading-tight">
+      <div className="min-w-0 text-center text-xs leading-tight" aria-hidden>
         <span className="font-medium tabular-nums">{position}</span>
         {showSource && (
           <span className="block truncate text-muted-foreground" title={doc.displayName}>
-            {doc.displayName} · p. {page.pageIndex + 1}
+            {t("organizer.sourcePage", { name: doc.displayName, number: page.pageIndex + 1 })}
           </span>
         )}
       </div>
@@ -264,7 +276,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
   };
 
   const addable = (allDocs ?? []).filter((d) => !d.missing);
-  const title = merging ? "Merge PDFs" : "Organize pages";
+  const title = merging ? t("organizer.mergeTitle") : t("organizer.organizeTitle");
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && close()}>
@@ -280,33 +292,35 @@ function Organizer({ docIds }: { docIds: string[] }) {
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            Drag to reorder, rotate or remove pages, or add pages from other PDFs. The result is saved as a
-            new PDF; annotations come along with their pages.
-          </DialogDescription>
+          <DialogDescription>{t("organizer.description")}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center gap-1 border-y py-1.5">
-          <span className="mr-2 text-xs text-muted-foreground tabular-nums">
-            {pluralize(visible.length, "page")}
-            {selected.size > 0 && ` · ${String(selected.size)} selected`}
+        <div
+          className="flex items-center gap-1 border-y py-1.5"
+          role="toolbar"
+          aria-label={title}
+          onKeyDown={toolbarKeyDown}
+        >
+          <span className="mr-2 text-xs text-muted-foreground tabular-nums" role="status">
+            {t("common.pages", { count: visible.length })}
+            {selected.size > 0 && t("organizer.selectedCount", { count: selected.size })}
           </span>
           <ToolButton
-            label="Rotate selected left"
+            label={t("organizer.rotateSelectedLeft")}
             disabled={!selected.size}
             onClick={() => rotateKeys(selected, -90)}
           >
             <RotateCcwIcon />
           </ToolButton>
           <ToolButton
-            label="Rotate selected right"
+            label={t("organizer.rotateSelectedRight")}
             disabled={!selected.size}
             onClick={() => rotateKeys(selected, 90)}
           >
             <RotateCwIcon />
           </ToolButton>
           <ToolButton
-            label="Remove selected pages"
+            label={t("organizer.removeSelected")}
             disabled={!selected.size}
             onClick={() => removeKeys(selected)}
           >
@@ -318,13 +332,15 @@ function Organizer({ docIds }: { docIds: string[] }) {
             disabled={!visible.length}
             onClick={() => selectOnly(selected.size === visible.length ? [] : visible.map((p) => p.key))}
           >
-            {selected.size === visible.length && visible.length > 0 ? "Select none" : "Select all"}
+            {selected.size === visible.length && visible.length > 0
+              ? t("organizer.selectNone")
+              : t("organizer.selectAll")}
           </Button>
           <div className="ml-auto">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm">
-                  <FilePlusIcon /> Add PDF
+                  <FilePlusIcon /> {t("organizer.addPdf")}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="max-h-80 w-72 overflow-y-auto">
@@ -332,7 +348,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
                   <DropdownMenuItem key={d.id} onSelect={() => setPages((p) => appendDocument(p, d))}>
                     <span className="truncate">{d.displayName}</span>
                     <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                      {pluralize(d.pageCount, "page")}
+                      {t("common.pages", { count: d.pageCount })}
                     </span>
                   </DropdownMenuItem>
                 ))}
@@ -342,11 +358,11 @@ function Organizer({ docIds }: { docIds: string[] }) {
         </div>
 
         <div
-          className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 outline-none"
+          className="-mx-1 min-h-0 flex-1 overflow-y-auto rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           tabIndex={0}
           role="listbox"
           aria-multiselectable
-          aria-label="Pages"
+          aria-label={t("organizer.pagesLabel")}
           onKeyDown={onKeyDown}
           onClick={(e) => {
             if (e.target === e.currentTarget) selectOnly([]);
@@ -354,7 +370,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
         >
           {visible.length === 0 ? (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              No pages left. Add a PDF to start again.
+              {t("organizer.noPages")}
             </div>
           ) : (
             <DndContext
@@ -394,7 +410,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
           <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
             <div className="flex min-w-0 items-center gap-2">
               <Label htmlFor="organizer-name" className="shrink-0">
-                Name
+                {t("common.name")}
               </Label>
               <Input
                 id="organizer-name"
@@ -410,20 +426,22 @@ function Organizer({ docIds }: { docIds: string[] }) {
                 checked={replace}
                 onChange={(e) => setReplace(e.target.checked)}
               />
-              {merging ? `Delete the ${String(sources.length)} original PDFs` : "Replace the original"}
+              {merging
+                ? t("organizer.deleteOriginals", { count: sources.length })
+                : t("organizer.replaceOriginal")}
             </label>
           </div>
           <div className="flex shrink-0 gap-2">
             <Button variant="outline" onClick={close} disabled={saving}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               onClick={() => void save()}
               disabled={saving || visible.length === 0 || unchanged || !name.trim()}
-              title={unchanged ? "Nothing has changed yet" : undefined}
+              title={unchanged ? t("organizer.nothingChanged") : undefined}
             >
-              {saving && <Loader2Icon className="animate-spin" />}
-              {replace ? "Save and replace" : "Save as new PDF"}
+              {saving && <Loader2Icon className="animate-spin" aria-hidden />}
+              {replace ? t("organizer.saveAndReplace") : t("organizer.saveAsNew")}
             </Button>
           </div>
         </DialogFooter>

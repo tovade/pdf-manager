@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { penOutline, polygonPath } from "@/features/annotations/freehand";
+import { t } from "@/lib/i18n";
 
 import { SIGNATURE_WIDTH } from "./drawing";
 
@@ -57,11 +58,8 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[calc(480px+2rem)]">
         <DialogHeader>
-          <DialogTitle>Sign</DialogTitle>
-          <DialogDescription>
-            Draw your signature with the mouse, a pen or your finger. This places a drawn signature in the
-            field; it isn’t a certified digital signature.
-          </DialogDescription>
+          <DialogTitle>{t("forms.signature.title")}</DialogTitle>
+          <DialogDescription>{t("forms.signature.description")}</DialogDescription>
         </DialogHeader>
         <svg
           className="touch-none rounded-md border bg-white"
@@ -69,7 +67,7 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
           height={height}
           viewBox={`0 0 ${String(PAD_WIDTH)} ${String(height)}`}
           role="img"
-          aria-label="Signature pad"
+          aria-label={t("forms.signature.pad")}
           style={{ cursor: "crosshair", maxWidth: "100%" }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -102,7 +100,7 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
         <DialogFooter className="sm:justify-between">
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => setStrokes([])} disabled={!strokes.length}>
-              Clear
+              {t("common.clear")}
             </Button>
             {initial.length > 0 && (
               <Button
@@ -112,13 +110,13 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
                   onOpenChange(false);
                 }}
               >
-                Remove signature
+                {t("forms.signature.remove")}
               </Button>
             )}
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               disabled={!strokes.length}
@@ -127,7 +125,7 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
                 onOpenChange(false);
               }}
             >
-              Sign
+              {t("forms.signature.sign")}
             </Button>
           </div>
         </DialogFooter>

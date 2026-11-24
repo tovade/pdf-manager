@@ -1,5 +1,7 @@
 import type { AppError } from "@/bindings";
 
+import { t } from "./i18n";
+
 export { commands } from "@/bindings";
 export type * from "@/bindings";
 
@@ -14,5 +16,5 @@ export function errorMessage(error: unknown): string {
   if (isAppError(error)) return error.message;
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
-  return "Something went wrong.";
+  return t("common.somethingWentWrong");
 }

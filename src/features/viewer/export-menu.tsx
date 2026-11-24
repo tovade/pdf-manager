@@ -14,6 +14,7 @@ import {
 import { useFormStore } from "@/features/forms/store";
 import { makeSearchable } from "@/features/library/ocr";
 import type { Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 import { exportCopy, saveAsNewVersion, useExportPrefs } from "./export";
 
@@ -30,23 +31,29 @@ export function ExportMenu({ doc }: { doc: Document }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="outline" className="ml-1 h-8" disabled={busy}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="ml-1 h-8"
+          disabled={busy}
+          aria-label={t("export.button")}
+        >
           <ShareIcon />
-          <span className="hidden md:inline">Export</span>
+          <span className="hidden md:inline">{t("export.button")}</span>
           <ChevronDownIcon className="opacity-60" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-          Annotations are flattened into a new PDF. The original stays unchanged.
+          {t("export.hint")}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => run(exportCopy)}>
-          <FileDownIcon /> Export copy…
+          <FileDownIcon /> {t("export.copy")}
         </DropdownMenuItem>
         {!doc.external && (
           <DropdownMenuItem onSelect={() => run(saveAsNewVersion)}>
-            <CopyPlusIcon /> Save as new version in library
+            <CopyPlusIcon /> {t("export.newVersion")}
           </DropdownMenuItem>
         )}
         {hasForm && (
@@ -56,7 +63,7 @@ export function ExportMenu({ doc }: { doc: Document }) {
             // Keep the menu open so the choice is visible before exporting.
             onSelect={(e) => e.preventDefault()}
           >
-            Keep form fields fillable
+            {t("export.keepFillable")}
           </DropdownMenuCheckboxItem>
         )}
         {/* OCR adds a new library document, so it's for library PDFs only. */}
@@ -64,7 +71,7 @@ export function ExportMenu({ doc }: { doc: Document }) {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => run(makeSearchable)}>
-              <ScanTextIcon /> Make searchable (OCR)
+              <ScanTextIcon /> {t("export.makeSearchable")}
             </DropdownMenuItem>
           </>
         )}

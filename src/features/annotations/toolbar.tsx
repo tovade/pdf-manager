@@ -24,6 +24,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Annotation, AnnotationPayload } from "@/lib/api";
 import { redoDoc, undoDoc, useDocHistory } from "@/features/history/timeline";
+import { ariaKeyshortcuts } from "@/features/shortcuts/keys";
+import { LabelWithShortcut } from "@/features/shortcuts/shortcut-keys";
+import { SHORTCUTS } from "@/features/shortcuts/shortcuts";
+import { colorName, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { isMac } from "@/stores/selection";
 
@@ -40,18 +44,16 @@ import {
 import { FontSizeBox } from "./font-size-box";
 import { relayoutText } from "./text-layout";
 
-const MOD = isMac ? "⌘" : "Ctrl+";
-
-const TOOLS: { tool: Tool; label: string; key: string; icon: LucideIcon }[] = [
-  { tool: "select", label: "Select", key: "V", icon: MousePointer2Icon },
-  { tool: "pen", label: "Pen", key: "P", icon: PenLineIcon },
-  { tool: "highlighter", label: "Highlighter", key: "H", icon: HighlighterIcon },
-  { tool: "text", label: "Text box", key: "T", icon: TypeIcon },
-  { tool: "rect", label: "Rectangle", key: "R", icon: SquareIcon },
-  { tool: "ellipse", label: "Ellipse", key: "O", icon: CircleIcon },
-  { tool: "line", label: "Line", key: "L", icon: MinusIcon },
-  { tool: "arrow", label: "Arrow", key: "A", icon: ArrowUpRightIcon },
-  { tool: "eraser", label: "Eraser", key: "E", icon: EraserIcon },
+const TOOLS: { tool: Tool; key: string; icon: LucideIcon }[] = [
+  { tool: "select", key: "V", icon: MousePointer2Icon },
+  { tool: "pen", key: "P", icon: PenLineIcon },
+  { tool: "highlighter", key: "H", icon: HighlighterIcon },
+  { tool: "text", key: "T", icon: TypeIcon },
+  { tool: "rect", key: "R", icon: SquareIcon },
+  { tool: "ellipse", key: "O", icon: CircleIcon },
+  { tool: "line", key: "L", icon: MinusIcon },
+  { tool: "arrow", key: "A", icon: ArrowUpRightIcon },
+  { tool: "eraser", key: "E", icon: EraserIcon },
 ];
 
 /** Which settings the style popover edits for a tool (or the selected item's kind). */
@@ -98,19 +100,28 @@ function withColor(a: Annotation, color: string): Annotation {
 function StatusIndicator({ status }: { status: SaveStatus | undefined }) {
   if (!status) return null;
   const content = {
-    saved: { icon: CheckIcon, text: "Saved", className: "text-muted-foreground" },
-    pending: { icon: Loader2Icon, text: "Saving…", className: "text-muted-foreground [&_svg]:animate-spin" },
-    saving: { icon: Loader2Icon, text: "Saving…", className: "text-muted-foreground [&_svg]:animate-spin" },
-    error: { icon: CircleAlertIcon, text: "Not saved — retrying", className: "text-destructive" },
+    saved: { icon: CheckIcon, text: t("annotations.status.saved"), className: "text-muted-foreground" },
+    pending: {
+      icon: Loader2Icon,
+      text: t("annotations.status.saving"),
+      className: "text-muted-foreground [&_svg]:animate-spin",
+    },
+    saving: {
+      icon: Loader2Icon,
+      text: t("annotations.status.saving"),
+      className: "text-muted-foreground [&_svg]:animate-spin",
+    },
+    error: { icon: CircleAlertIcon, text: t("annotations.status.error"), className: "text-destructive" },
   }[status];
   const Icon = content.icon;
   return (
     <span
       className={cn("flex items-center gap-1 px-1 text-xs whitespace-nowrap", content.className)}
-      aria-live="polite"
+      role="status"
     >
-      <Icon className="size-3.5" />
-      <span className="hidden xl:inline">{content.text}</span>
+      <Icon className="size-3.5" aria-hidden />
+      {/* Narrow windows show only the icon; screen readers always get the text. */}
+      <span className="sr-only xl:not-sr-only">{content.text}</span>
     </span>
   );
 }
@@ -174,25 +185,29 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
         size="sm"
         value={settings.tool}
         onValueChange={(v) => v && settings.set({ tool: v as Tool })}
-        aria-label="Annotation tool"
+        aria-label={t("annotations.toolGroup")}
         className="gap-0.5"
       >
-        {TOOLS.map(({ tool, label, key, icon: Icon }) => (
-          <Tooltip key={tool}>
-            <TooltipTrigger asChild>
-              <ToggleGroupItem
-                value={tool}
-                aria-label={label}
-                className="data-[state=on]:bg-selection data-[state=on]:text-selection-foreground"
-              >
-                <Icon />
-              </ToggleGroupItem>
-            </TooltipTrigger>
-            <TooltipContent>
-              {label} <span className="ml-2 text-muted-foreground">{key}</span>
-            </TooltipContent>
-          </Tooltip>
-        ))}
+        {TOOLS.map(({ tool, key, icon: Icon }) => {
+          const label = t(`annotations.tools.${tool}`);
+          return (
+            <Tooltip key={tool}>
+              <TooltipTrigger asChild>
+                <ToggleGroupItem
+                  value={tool}
+                  aria-label={label}
+                  aria-keyshortcuts={key}
+                  className="data-[state=on]:bg-selection data-[state=on]:text-selection-foreground"
+                >
+                  <Icon />
+                </ToggleGroupItem>
+              </TooltipTrigger>
+              <TooltipContent>
+                <LabelWithShortcut label={label} combo={[key]} />
+              </TooltipContent>
+            </Tooltip>
+          );
+        })}
       </ToggleGroup>
 
       {fields && (
@@ -200,27 +215,39 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
           <Tooltip>
             <TooltipTrigger asChild>
               <PopoverTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Style">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("annotations.styleWithColor", {
+                    color: colorName(selectionColor ?? currentColor),
+                  })}
+                >
                   <span
                     className="size-4 rounded-full ring-1 ring-black/20 ring-offset-1 ring-offset-background"
                     style={{ backgroundColor: selectionColor ?? currentColor }}
+                    aria-hidden
                   />
                 </Button>
               </PopoverTrigger>
             </TooltipTrigger>
-            <TooltipContent>{selection.length ? "Style of selection" : "Style"}</TooltipContent>
+            <TooltipContent>
+              {selection.length ? t("annotations.styleOfSelection") : t("annotations.style")}
+            </TooltipContent>
           </Tooltip>
           <PopoverContent align="end" className="w-60 space-y-4">
             <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">Color</p>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Color">
+              <p className="text-xs font-medium text-muted-foreground" aria-hidden>
+                {t("common.color")}
+              </p>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("common.color")}>
                 {fields.colors.map((c) => (
                   <button
                     key={c}
                     type="button"
                     role="radio"
                     aria-checked={(selectionColor ?? currentColor) === c}
-                    aria-label={c}
+                    aria-label={colorName(c)}
+                    title={colorName(c)}
                     onClick={() => setColor(c)}
                     className="flex size-7 items-center justify-center rounded-full ring-1 ring-black/15 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     style={{ backgroundColor: c }}
@@ -235,8 +262,8 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
                     )}
                   </button>
                 ))}
-                <label className="relative flex size-7 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)] ring-1 ring-black/15">
-                  <span className="sr-only">Custom color</span>
+                <label className="relative flex size-7 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)] ring-1 ring-black/15 has-focus-visible:ring-2 has-focus-visible:ring-ring">
+                  <span className="sr-only">{t("annotations.customColor")}</span>
                   <input
                     type="color"
                     value={selectionColor ?? currentColor}
@@ -248,8 +275,11 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
             </div>
             {fields.widthKey && (
               <div className="space-y-2">
-                <p className="flex justify-between text-xs font-medium text-muted-foreground">
-                  Width <span className="tabular-nums">{settings[fields.widthKey]} pt</span>
+                <p className="flex justify-between text-xs font-medium text-muted-foreground" aria-hidden>
+                  {t("common.width")}
+                  <span className="tabular-nums">
+                    {t("annotations.widthValue", { width: settings[fields.widthKey] })}
+                  </span>
                 </p>
                 <Slider
                   min={fields.width[0]}
@@ -257,7 +287,8 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
                   step={0.5}
                   value={[settings[fields.widthKey]]}
                   onValueChange={([v]) => v !== undefined && settings.set({ [fields.widthKey]: v })}
-                  aria-label="Width"
+                  aria-label={t("common.width")}
+                  aria-valuetext={t("annotations.widthValue", { width: settings[fields.widthKey] })}
                 />
               </div>
             )}
@@ -269,7 +300,7 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
                   onChange={(e) => settings.set({ shapeFill: e.target.checked })}
                   className="size-4 accent-primary"
                 />
-                Fill (translucent)
+                {t("annotations.fill")}
               </label>
             )}
           </PopoverContent>
@@ -284,7 +315,8 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Undo"
+            aria-label={t("annotations.undo")}
+            aria-keyshortcuts={ariaKeyshortcuts(SHORTCUTS.undo, isMac)}
             disabled={!canUndo}
             onClick={() => undo(docId)}
           >
@@ -292,7 +324,7 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
           </Button>
         </TooltipTrigger>
         <TooltipContent>
-          Undo <span className="ml-2 text-muted-foreground">{MOD}Z</span>
+          <LabelWithShortcut label={t("annotations.undo")} combo={SHORTCUTS.undo} />
         </TooltipContent>
       </Tooltip>
       <Tooltip>
@@ -300,7 +332,8 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Redo"
+            aria-label={t("annotations.redo")}
+            aria-keyshortcuts={ariaKeyshortcuts(SHORTCUTS.redo, isMac)}
             disabled={!canRedo}
             onClick={() => redo(docId)}
           >
@@ -308,7 +341,7 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
           </Button>
         </TooltipTrigger>
         <TooltipContent>
-          Redo <span className="ml-2 text-muted-foreground">{isMac ? "⇧⌘Z" : "Ctrl+Y"}</span>
+          <LabelWithShortcut label={t("annotations.redo")} combo={SHORTCUTS.redo} />
         </TooltipContent>
       </Tooltip>
       <StatusIndicator status={status} />

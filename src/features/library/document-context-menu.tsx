@@ -28,10 +28,12 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import type { Document } from "@/lib/api";
-import { pluralize } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { useCategories, useDocuments, useMoveDocuments } from "@/lib/queries";
 import { renameSelection, useLibraryActions } from "@/stores/library-actions";
 import { isMac, useSelection } from "@/stores/selection";
+import { formatCombo } from "@/features/shortcuts/keys";
+import { SHORTCUTS } from "@/features/shortcuts/shortcuts";
 
 import { categoryIcon } from "./category-style";
 import { makeSearchable } from "./ocr";
@@ -50,17 +52,17 @@ function MoveToSubmenu({ docs }: { docs: Document[] }) {
   const moveTo = (categoryId: string | null, label: string) =>
     move.mutate(
       { ids, categoryId },
-      { onSuccess: () => toast.success(`Moved ${pluralize(ids.length, "PDF")} to ${label}`) },
+      { onSuccess: () => toast.success(t("library.moved", { count: ids.length, target: label })) },
     );
 
   return (
     <ContextMenuSub>
       <ContextMenuSubTrigger>
-        <FolderInputIcon /> Move to
+        <FolderInputIcon /> {t("library.menu.moveTo")}
       </ContextMenuSubTrigger>
       <ContextMenuSubContent className="max-h-80 w-52 overflow-y-auto">
-        <ContextMenuItem disabled={allIn(null)} onSelect={() => moveTo(null, "Uncategorized")}>
-          <InboxIcon /> Uncategorized
+        <ContextMenuItem disabled={allIn(null)} onSelect={() => moveTo(null, t("library.uncategorized"))}>
+          <InboxIcon /> {t("library.uncategorized")}
           {allIn(null) && <CheckIcon className="ml-auto" />}
         </ContextMenuItem>
         {categories && categories.length > 0 && <ContextMenuSeparator />}
@@ -126,45 +128,47 @@ export function DocumentContextMenu({
         {targets.length === 0 ? (
           <>
             <ContextMenuItem onSelect={() => void pickAndImport(categoryId)}>
-              <PlusIcon /> Import PDFs…
+              <PlusIcon /> {t("library.importPdfsEllipsis")}
             </ContextMenuItem>
             <ContextMenuItem
               disabled={order.length === 0}
               onSelect={() => useSelection.getState().set(order)}
             >
-              <SquareDashedMousePointerIcon /> Select all
-              <ContextMenuShortcut>{isMac ? "⌘A" : "Ctrl+A"}</ContextMenuShortcut>
+              <SquareDashedMousePointerIcon /> {t("library.menu.selectAll")}
+              <ContextMenuShortcut>{formatCombo(SHORTCUTS.selectAll, isMac)}</ContextMenuShortcut>
             </ContextMenuItem>
           </>
         ) : (
           <>
             <ContextMenuItem onSelect={() => openDocuments(targets)}>
-              <ExternalLinkIcon /> {single ? "Open" : `Open ${targets.length} PDFs`}
-              <ContextMenuShortcut>Enter</ContextMenuShortcut>
+              <ExternalLinkIcon />{" "}
+              {single ? t("library.menu.open") : t("library.menu.openMany", { count: targets.length })}
+              <ContextMenuShortcut>{formatCombo(SHORTCUTS.open, isMac)}</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={() => renameSelection(ids)}>
-              <PencilIcon /> {single ? "Rename" : `Rename ${targets.length} PDFs…`}
-              <ContextMenuShortcut>F2</ContextMenuShortcut>
+              <PencilIcon />{" "}
+              {single ? t("library.menu.rename") : t("library.menu.renameMany", { count: targets.length })}
+              <ContextMenuShortcut>{formatCombo(SHORTCUTS.rename, isMac)}</ContextMenuShortcut>
             </ContextMenuItem>
             <MoveToSubmenu docs={targets} />
             {single ? (
               <ContextMenuItem disabled={single.missing} onSelect={() => openOrganizer([single.id])}>
-                <LayoutGridIcon /> Organize pages…
+                <LayoutGridIcon /> {t("library.menu.organize")}
               </ContextMenuItem>
             ) : (
               <ContextMenuItem disabled={targets.some((d) => d.missing)} onSelect={() => openOrganizer(ids)}>
-                <MergeIcon /> Merge {targets.length} PDFs…
+                <MergeIcon /> {t("library.menu.merge", { count: targets.length })}
               </ContextMenuItem>
             )}
             {single && (
               <ContextMenuItem disabled={single.missing} onSelect={() => void makeSearchable(single)}>
-                <ScanTextIcon /> Make searchable (OCR)
+                <ScanTextIcon /> {t("library.menu.makeSearchable")}
               </ContextMenuItem>
             )}
             {single && (
               <ContextMenuItem disabled={single.missing} onSelect={() => void exportCopy(single)}>
-                <FileDownIcon /> Export with annotations…
+                <FileDownIcon /> {t("library.menu.exportAnnotated")}
               </ContextMenuItem>
             )}
             {single && (
@@ -174,8 +178,9 @@ export function DocumentContextMenu({
             )}
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" onSelect={() => openDialog({ kind: "delete", ids })}>
-              <Trash2Icon /> {single ? "Delete…" : `Delete ${targets.length} PDFs…`}
-              <ContextMenuShortcut>Del</ContextMenuShortcut>
+              <Trash2Icon />{" "}
+              {single ? t("common.deleteEllipsis") : t("library.menu.deleteMany", { count: targets.length })}
+              <ContextMenuShortcut>{formatCombo(SHORTCUTS.delete, isMac)}</ContextMenuShortcut>
             </ContextMenuItem>
           </>
         )}
