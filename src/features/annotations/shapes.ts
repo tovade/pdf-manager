@@ -51,6 +51,15 @@ export function textDisplayRect(box: PageBox, p: PayloadOf<"text">): Rect {
   return { x, y, width: p.width, height: p.height };
 }
 
+/** Side of a sticky note's icon in points (`NOTE_SIZE` in `pdf/export.rs`). */
+export const NOTE_SIZE = 20;
+
+/** Display-space rect of a sticky note's icon (its x/y are the icon's centre, in user space). */
+export function noteDisplayRect(box: PageBox, p: PayloadOf<"note">): Rect {
+  const [cx, cy] = userToDisplay(box, [p.x, p.y]);
+  return { x: cx - NOTE_SIZE / 2, y: cy - NOTE_SIZE / 2, width: NOTE_SIZE, height: NOTE_SIZE };
+}
+
 /**
  * Whether user-space point `p` hits the annotation. `tolerance` is in points and gives thin
  * strokes a comfortable target.
@@ -92,6 +101,8 @@ export function hitTest(payload: AnnotationPayload, box: PageBox, p: Point, tole
     }
     case "text":
       return inRect(userToDisplay(box, p), textDisplayRect(box, payload), tolerance);
+    case "note":
+      return inRect(userToDisplay(box, p), noteDisplayRect(box, payload), tolerance);
   }
 }
 
@@ -121,6 +132,8 @@ export function displayBounds(payload: AnnotationPayload, box: PageBox): Rect {
       return pad(userRectToDisplay(box, payload), payload.strokeWidth);
     case "text":
       return textDisplayRect(box, payload);
+    case "note":
+      return noteDisplayRect(box, payload);
   }
 }
 
@@ -155,6 +168,7 @@ export function translate(payload: AnnotationPayload, dx: number, dy: number): A
     case "rect":
     case "ellipse":
     case "text":
+    case "note":
       return { ...payload, x: payload.x + dx, y: payload.y + dy };
   }
 }

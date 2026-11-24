@@ -1,19 +1,28 @@
-import { FileWarningIcon, LayoutGridIcon, LibraryBigIcon, Loader2Icon } from "lucide-react";
+import {
+  FileWarningIcon,
+  LayoutGridIcon,
+  LibraryBigIcon,
+  Loader2Icon,
+  MessageSquareTextIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Toggle } from "@/components/ui/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDocumentAnnotations } from "@/features/annotations/autosave";
 import { AnnotationLayer } from "@/features/annotations/layer";
-import { useAnnotationUi } from "@/features/annotations/store";
+import { annotationFraction } from "@/features/annotations/list";
+import { AnnotationsPanel } from "@/features/annotations/panel";
+import { useAnnotationUi, useToolStore } from "@/features/annotations/store";
 import { AnnotationToolbar } from "@/features/annotations/toolbar";
 import { useAnnotationShortcuts } from "@/features/annotations/use-annotation-shortcuts";
 import { requestCloseTab, saveExternalToLibrary } from "@/features/external/external";
 import { FormLayer } from "@/features/forms/form-layer";
 import { useDocumentForms } from "@/features/forms/use-document-forms";
 import { openOrganizer } from "@/features/organizer/store";
-import type { Document } from "@/lib/api";
+import type { Annotation, Document } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useDocument } from "@/lib/queries";
 import { useLibraryActions } from "@/stores/library-actions";
@@ -180,6 +189,17 @@ export function Viewer({ docId }: { docId: string }) {
   useEffect(() => {
     if (ready) api.current?.focus();
   }, [ready]);
+  const pages = ready ? pdfState.pages : NO_PAGES;
+  const jumpTo = useCallback(
+    (a: Annotation) => {
+      const info = pages[a.pageIndex];
+      const fraction = info ? annotationFraction(a, { view: info.view, rotation: info.rotation }) : 0;
+      api.current?.scrollToPoint(a.pageIndex, fraction);
+      useToolStore.getState().set({ tool: "select" });
+      useAnnotationUi.getState().select(docId, [a.id]);
+    },
+    [docId, pages],
+  );
 
   if (!doc) return null;
   if (pdfState.status === "error")
@@ -210,6 +230,19 @@ export function Viewer({ docId }: { docId: string }) {
         onFit={setFit}
       >
         {!annotations.loading && <AnnotationToolbar docId={docId} />}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Toggle
+              size="sm"
+              pressed={view.showAnnotations}
+              onPressedChange={() => update(docId, { showAnnotations: !view.showAnnotations })}
+              aria-label={t("annotations.panel.toggle")}
+            >
+              <MessageSquareTextIcon />
+            </Toggle>
+          </TooltipTrigger>
+          <TooltipContent>{t("annotations.panel.toggle")}</TooltipContent>
+        </Tooltip>
         {doc.external && <ExternalActions doc={doc} />}
         {/* Organizing creates a library document, so it's for library PDFs only. */}
         {!doc.external && (
@@ -262,6 +295,9 @@ export function Viewer({ docId }: { docId: string }) {
             </div>
           )}
         </div>
+        {ready && view.showAnnotations && !annotations.loading && (
+          <AnnotationsPanel docId={docId} pages={pages} onJump={jumpTo} />
+        )}
       </div>
     </div>
   );

@@ -64,6 +64,7 @@ On Windows, a running dev app locks `pdfium.dll` in `target/debug`; run Rust che
 - Annotations are stored per page in **PDF user space** (points, origin bottom-left of the _unrotated_ page), independent of zoom/rotation.
 - On screen, each page has an SVG overlay whose transform maps user space to display. Text is laid out with the bundled Noto Sans ([assets/fonts](assets/fonts)) and the wrapped lines are saved, so export matches the screen.
 - On export, Rust redraws the same geometry with PDFium (pen = filled outlines via perfect-freehand, highlighter = multiply blend, text = embedded-font text objects rotated upright). **The original PDF is never modified** — export writes a new file. Frontend geometry/text-layout changes must stay consistent with `pdf/export.rs`; the Rust export round-trip test checks pixel positions predicted by the frontend math, including rotated pages.
+- **Sticky notes** (`note` kind) are an icon centred on a user-space point (`NOTE_SIZE` pt, the same on every rotation) with a comment; export writes them as real PDF text (note) annotations, not page content. The annotations panel ([panel.tsx](src/features/annotations/panel.tsx), toggled per document) lists every annotation by page with jump/filter/delete; deletes go through `commit`, so they're undoable.
 
 ### Forms ([src/features/forms/](src/features/forms))
 

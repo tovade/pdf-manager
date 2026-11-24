@@ -242,6 +242,42 @@ mod tests {
         w.release();
     }
 
+    /// Sticky notes become real PDF text (note) annotations carrying the comment, not page
+    /// content, so other viewers show them as notes.
+    #[test]
+    fn export_writes_notes_as_pdf_text_annotations() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.pdf");
+        std::fs::write(&src, minimal_pdf(1, "Notes")).unwrap();
+        let w = worker();
+        let out = dir.path().join("out.pdf");
+        let note = ann(
+            0,
+            0,
+            AnnotationPayload::Note {
+                x: 300.0,
+                y: 400.0,
+                text: "Check this".into(),
+                color: "#facc15".into(),
+            },
+        );
+        w.export(&src, &out, vec![note], vec![]).unwrap();
+
+        let bytes = std::fs::read(&out).unwrap();
+        let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        assert!(
+            has(b"/Subtype/Text") || has(b"/Subtype /Text"),
+            "a note annotation"
+        );
+        assert!(has(b"/Annots"), "attached to the page");
+        // Not drawn into the page: the text layer is unchanged.
+        assert_eq!(
+            w.page_text(&out, 0).unwrap().trim(),
+            w.page_text(&src, 0).unwrap().trim()
+        );
+        w.release();
+    }
+
     /// Filled form fields: the PDF's own widget is removed and the saved drawing is drawn
     /// into the page instead; fields the user didn't fill keep their widget.
     #[test]

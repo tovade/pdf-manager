@@ -115,6 +115,16 @@ pub enum AnnotationPayload {
         #[specta(type = TsNumber)]
         width: f64,
     },
+    /// A sticky note: an icon centred on `x, y` (user space) carrying a text comment.
+    /// Exported as a real PDF text (note) annotation, so other viewers show the comment.
+    Note {
+        #[specta(type = TsNumber)]
+        x: f64,
+        #[specta(type = TsNumber)]
+        y: f64,
+        text: String,
+        color: String,
+    },
 }
 
 impl AnnotationPayload {
@@ -127,6 +137,7 @@ impl AnnotationPayload {
             Self::Ellipse { .. } => "ellipse",
             Self::Line { .. } => "line",
             Self::Arrow { .. } => "arrow",
+            Self::Note { .. } => "note",
         }
     }
 }
