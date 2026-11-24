@@ -74,7 +74,7 @@ pub async fn make_searchable(
                     .collect::<Vec<_>>(),
             )
         };
-        let source = s.paths.document_file(&row.file_name);
+        let source = row.source_file(&s.paths);
         if !source.is_file() {
             return Err(AppError::FileMissing(
                 "The file for this PDF is missing.".into(),

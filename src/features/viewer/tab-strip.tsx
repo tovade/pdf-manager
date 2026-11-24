@@ -1,7 +1,8 @@
-import { FileTextIcon, LibraryIcon, XIcon } from "lucide-react";
+import { FileIcon, FileTextIcon, LibraryIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent } from "react";
 
-import { useDocuments } from "@/lib/queries";
+import { requestCloseTab } from "@/features/external/external";
+import { useAllDocumentsById } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { isMac } from "@/stores/selection";
 import { LIBRARY_TAB, useUi } from "@/stores/ui";
@@ -11,9 +12,8 @@ export function TabStrip() {
   const openDocs = useUi((s) => s.openDocs);
   const activeTab = useUi((s) => s.activeTab);
   const setActiveTab = useUi((s) => s.setActiveTab);
-  const closeDocument = useUi((s) => s.closeDocument);
-  const { data: docs } = useDocuments();
-  const names = new Map(docs?.map((d) => [d.id, d.displayName]));
+  const docs = useAllDocumentsById();
+  const closeDocument = (id: string) => void requestCloseTab(id);
   const tabs = [LIBRARY_TAB, ...openDocs];
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -24,7 +24,7 @@ export function TabStrip() {
       const all = [LIBRARY_TAB, ...open];
       if (mod && e.key.toLowerCase() === "w" && active !== LIBRARY_TAB) {
         e.preventDefault();
-        useUi.getState().closeDocument(active);
+        void requestCloseTab(active);
       } else if (e.ctrlKey && e.key === "Tab" && all.length > 1) {
         e.preventDefault();
         const i = all.indexOf(active);
@@ -64,8 +64,11 @@ export function TabStrip() {
       {tabs.map((id) => {
         const isLibrary = id === LIBRARY_TAB;
         const active = id === activeTab;
-        const label = isLibrary ? "Library" : (names.get(id) ?? "Document");
-        const Icon = isLibrary ? LibraryIcon : FileTextIcon;
+        const doc = docs.get(id);
+        const external = doc?.external ?? false;
+        const label = isLibrary ? "Library" : (doc?.displayName ?? "Document");
+        // Opened (not imported) PDFs get a plain file icon and say so in the tooltip.
+        const Icon = isLibrary ? LibraryIcon : external ? FileIcon : FileTextIcon;
         return (
           <div
             key={id}
@@ -82,7 +85,7 @@ export function TabStrip() {
               data-tab={id}
               aria-selected={active}
               tabIndex={active ? 0 : -1}
-              title={label}
+              title={external ? `${label} (not in library)` : label}
               onClick={() => setActiveTab(id)}
               onAuxClick={(e) => {
                 if (e.button === 1 && !isLibrary) closeDocument(id);
@@ -90,7 +93,7 @@ export function TabStrip() {
               className="flex h-full min-w-0 items-center gap-1.5 rounded-t-md pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             >
               <Icon className="size-3.5 shrink-0" />
-              <span className="truncate">{label}</span>
+              <span className={cn("truncate", external && "italic")}>{label}</span>
             </button>
             {!isLibrary && (
               <button

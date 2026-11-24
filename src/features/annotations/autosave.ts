@@ -80,6 +80,15 @@ export async function flushAll(): Promise<void> {
 }
 
 let started = false;
+let closeGuard: (() => Promise<boolean>) | undefined;
+
+/**
+ * Sets a check that runs before the window closes, after pending saves are written.
+ * Resolving to true keeps the window open (the guard then asks the user).
+ */
+export function setCloseGuard(guard: () => Promise<boolean>): void {
+  closeGuard = guard;
+}
 
 /** Subscribes the saver to store changes. Call once at startup. */
 export function startAutosave(): void {
@@ -92,9 +101,11 @@ export function startAutosave(): void {
     }
   });
   window.addEventListener("blur", () => void flushAll());
-  // Before the window closes, write anything pending (the close proceeds afterwards).
-  void getCurrentWindow().onCloseRequested(async () => {
+  // Before the window closes, write anything pending (the close proceeds afterwards unless
+  // the close guard objects).
+  void getCurrentWindow().onCloseRequested(async (event) => {
     await flushAll();
+    if (closeGuard && (await closeGuard().catch(() => false))) event.preventDefault();
   });
 }
 

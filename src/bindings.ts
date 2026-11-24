@@ -28,6 +28,18 @@ export const commands = {
 	checkDocumentName: (name: string, excludeId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("check_document_name", { name, excludeId }, options),
 	deleteDocuments: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_documents", { ids }, options),
 	revealDocument: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_document", { id }, options),
+	/**
+	 *  Opens a PDF without adding it to the library. Reopening the same file returns the same
+	 *  document (with its edits from this session).
+	 */
+	openExternal: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<Document>("open_external", { path }, options),
+	listExternalDocuments: (options?: InvokeOptions) => __TAURI_INVOKE<Document[]>("list_external_documents", undefined, options),
+	/**  Closes an opened PDF, discarding its edits. Library documents are left alone. */
+	closeExternal: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("close_external", { id }, options),
+	/**  Saves an opened PDF to the library with its annotations and form values (same id). */
+	saveExternalToLibrary: (id: string, categoryId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Document>("save_external_to_library", { id, categoryId }, options),
+	/**  PDFs passed on the command line when the app started (handed out once). */
+	takePendingOpens: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("take_pending_opens", undefined, options),
 	listAnnotations: (documentId: string, options?: InvokeOptions) => __TAURI_INVOKE<Annotation[]>("list_annotations", { documentId }, options),
 	/**  Autosave entry point: applies a batch of upserts and deletes for one document. */
 	saveAnnotations: (documentId: string, upserts: Annotation[], deletes: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("save_annotations", { documentId, upserts, deletes }, options),
@@ -88,7 +100,12 @@ outline?: ([number, number])[] } | { kind: "highlighter"; points: ([number, numb
 /**  Page rotation (degrees) at creation time, so the text reads upright. */
 rotation: number } | { kind: "rect"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "ellipse"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "line"; x1: number; y1: number; x2: number; y2: number; color: string; width: number } | { kind: "arrow"; x1: number; y1: number; x2: number; y2: number; color: string; width: number };
 
-export type AppError = { kind: "io"; message: string } | { kind: "database"; message: string } | { kind: "notFound"; message: string } | { kind: "invalidName"; message: string } | { kind: "nameConflict"; message: string } | { kind: "invalidPdf"; message: string } | { kind: "passwordProtected"; message: string } | { kind: "fileMissing"; message: string } | { kind: "fileInUse"; message: string } | { kind: "pdf"; message: string } | { kind: "invalidBackup"; message: string } | { kind: "ocrUnavailable"; message: string } | { kind: "cancelled"; message: string } | { kind: "internal"; message: string };
+export type AppError = { kind: "io"; message: string } | { kind: "database"; message: string } | { kind: "notFound"; message: string } | { kind: "invalidName"; message: string } | { kind: "nameConflict"; message: string } | { kind: "invalidPdf"; message: string } | { kind: "passwordProtected"; message: string } | { kind: "fileMissing"; message: string } | { kind: "fileInUse"; message: string } | { kind: "pdf"; message: string } | { kind: "invalidBackup"; message: string } | { kind: "ocrUnavailable"; message: string } | { kind: "cancelled"; message: string } | 
+/**
+ *  Saving an opened PDF to the library found the same content already there; the
+ *  message is the existing document's id.
+ */
+{ kind: "alreadyInLibrary"; message: string } | { kind: "internal"; message: string };
 
 /**  Something that couldn't be backed up or restored (the rest still was). */
 export type BackupIssue = {
@@ -158,6 +175,8 @@ export type Document = {
 	path: string,
 	/**  True if the file is no longer on disk. */
 	missing: boolean,
+	/**  Opened from outside the library: not in the collection until saved to it. */
+	external: boolean,
 };
 
 export type ExportMode = 

@@ -15,7 +15,7 @@ mod storage;
 
 use std::sync::Arc;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_specta::{Builder, collect_commands};
 
 use crate::paths::Paths;
@@ -39,6 +39,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::documents::check_document_name,
             commands::documents::delete_documents,
             commands::documents::reveal_document,
+            commands::external::open_external,
+            commands::external::list_external_documents,
+            commands::external::close_external,
+            commands::external::save_external_to_library,
+            commands::external::take_pending_opens,
             commands::annotations::list_annotations,
             commands::annotations::save_annotations,
             commands::export::export_document,
@@ -78,6 +83,18 @@ pub fn run() {
     export_bindings(&builder);
 
     tauri::Builder::default()
+        // Must be first: a second launch ("Open with PDFShelf" while running) hands its
+        // PDFs to this instance and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let files = commands::external::pdf_args(args, std::path::Path::new(&cwd));
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            if !files.is_empty() {
+                let _ = app.emit_to("main", commands::external::OPEN_FILES_EVENT, files);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
@@ -88,9 +105,14 @@ pub fn run() {
             paths.clean_tmp();
             let writer = db::open(&paths.db_file())?;
             let reader = db::open(&paths.db_file())?;
+            // Opened (not imported) PDFs only live for one session.
+            db::documents::delete_externals(&writer)?;
             let pdf = PdfWorker::spawn(pdf::library_path(app.path().resource_dir().ok()));
             let ocr = ocr::Ocr::new(ocr::models_dir(app.path().resource_dir().ok()));
-            app.manage(Arc::new(AppState::new(writer, reader, paths, pdf, ocr)));
+            let state = AppState::new(writer, reader, paths, pdf, ocr);
+            let cwd = std::env::current_dir().unwrap_or_default();
+            state.set_pending_opens(commands::external::pdf_args(std::env::args(), &cwd));
+            app.manage(Arc::new(state));
             Ok(())
         })
         .run(tauri::generate_context!())

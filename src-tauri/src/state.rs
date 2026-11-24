@@ -16,6 +16,8 @@ pub struct AppState {
     pub pdf: PdfWorker,
     /// Text recognition engine (models load on first use).
     pub ocr: Ocr,
+    /// PDFs passed on the command line at startup, until the frontend takes them.
+    pending_opens: Mutex<Vec<String>>,
 }
 
 fn lock(m: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
@@ -37,7 +39,16 @@ impl AppState {
             paths,
             pdf,
             ocr,
+            pending_opens: Mutex::default(),
         }
+    }
+
+    pub fn set_pending_opens(&self, paths: Vec<String>) {
+        *self.pending_opens.lock().unwrap_or_else(|p| p.into_inner()) = paths;
+    }
+
+    pub fn take_pending_opens(&self) -> Vec<String> {
+        std::mem::take(&mut *self.pending_opens.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     pub fn db(&self) -> MutexGuard<'_, Connection> {

@@ -1,6 +1,7 @@
-import { FileWarningIcon, LayoutGridIcon, Loader2Icon } from "lucide-react";
+import { FileWarningIcon, LayoutGridIcon, LibraryBigIcon, Loader2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDocumentAnnotations } from "@/features/annotations/autosave";
@@ -8,10 +9,12 @@ import { AnnotationLayer } from "@/features/annotations/layer";
 import { useAnnotationUi } from "@/features/annotations/store";
 import { AnnotationToolbar } from "@/features/annotations/toolbar";
 import { useAnnotationShortcuts } from "@/features/annotations/use-annotation-shortcuts";
+import { requestCloseTab, saveExternalToLibrary } from "@/features/external/external";
 import { FormLayer } from "@/features/forms/form-layer";
 import { useDocumentForms } from "@/features/forms/use-document-forms";
 import { openOrganizer } from "@/features/organizer/store";
-import { useDocuments } from "@/lib/queries";
+import type { Document } from "@/lib/api";
+import { useDocument } from "@/lib/queries";
 import { useLibraryActions } from "@/stores/library-actions";
 import { isMac } from "@/stores/selection";
 import { LIBRARY_TAB, useUi } from "@/stores/ui";
@@ -24,7 +27,17 @@ import { usePdfDocument, type PageInfo } from "./pdf";
 import { ThumbnailRail } from "./thumbnail-rail";
 import { ViewerToolbar } from "./viewer-toolbar";
 
-function ViewerMessage({ title, message, docId }: { title: string; message: string; docId: string }) {
+function ViewerMessage({
+  title,
+  message,
+  docId,
+  external,
+}: {
+  title: string;
+  message: string;
+  docId: string;
+  external: boolean;
+}) {
   const openDialog = useLibraryActions((s) => s.openDialog);
   const setActiveTab = useUi((s) => s.setActiveTab);
   return (
@@ -38,16 +51,22 @@ function ViewerMessage({ title, message, docId }: { title: string; message: stri
         <Button variant="outline" onClick={() => setActiveTab(LIBRARY_TAB)}>
           Back to library
         </Button>
-        <Button
-          variant="ghost"
-          className="text-destructive"
-          onClick={() => {
-            setActiveTab(LIBRARY_TAB);
-            openDialog({ kind: "delete", ids: [docId] });
-          }}
-        >
-          Remove from library…
-        </Button>
+        {external ? (
+          <Button variant="ghost" onClick={() => void requestCloseTab(docId)}>
+            Close
+          </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            className="text-destructive"
+            onClick={() => {
+              setActiveTab(LIBRARY_TAB);
+              openDialog({ kind: "delete", ids: [docId] });
+            }}
+          >
+            Remove from library…
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -55,9 +74,40 @@ function ViewerMessage({ title, message, docId }: { title: string; message: stri
 
 const NO_PAGES: PageInfo[] = [];
 
+/** Toolbar controls for a PDF opened from outside the library. */
+function ExternalActions({ doc }: { doc: Document }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Badge variant="outline" className="mr-1 hidden text-muted-foreground sm:inline-flex">
+            Not in library
+          </Badge>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-64">
+          Opened from {doc.path}. Edits are kept until you close it: save it to your library or export an
+          edited copy. The original file is never changed.
+        </TooltipContent>
+      </Tooltip>
+      <Button
+        size="sm"
+        className="mr-1 h-8"
+        disabled={busy || doc.missing}
+        onClick={() => {
+          setBusy(true);
+          void saveExternalToLibrary(doc).finally(() => setBusy(false));
+        }}
+      >
+        <LibraryBigIcon />
+        <span className="hidden md:inline">Save to library</span>
+      </Button>
+    </>
+  );
+}
+
 export function Viewer({ docId }: { docId: string }) {
-  const { data: docs } = useDocuments();
-  const doc = docs?.find((d) => d.id === docId);
+  const { doc, settled } = useDocument(docId);
   const pdfState = usePdfDocument(doc);
   const view = useDocView(docId);
   const update = useViewerStore((s) => s.update);
@@ -69,10 +119,10 @@ export function Viewer({ docId }: { docId: string }) {
   const [effectiveZoom, setEffectiveZoom] = useState(view.zoom);
   const saveTimer = useRef<number | undefined>(undefined);
 
-  // The document was deleted from the library: close its tab.
+  // The document was deleted from the library (or the opened PDF discarded): close its tab.
   useEffect(() => {
-    if (docs && !doc) closeDocument(docId);
-  }, [docs, doc, docId, closeDocument]);
+    if (settled && !doc) closeDocument(docId);
+  }, [settled, doc, docId, closeDocument]);
 
   const onPositionChange = useCallback(
     (p: number, fraction: number) => {
@@ -132,7 +182,14 @@ export function Viewer({ docId }: { docId: string }) {
 
   if (!doc) return null;
   if (pdfState.status === "error")
-    return <ViewerMessage title={pdfState.title} message={pdfState.message} docId={docId} />;
+    return (
+      <ViewerMessage
+        title={pdfState.title}
+        message={pdfState.message}
+        docId={docId}
+        external={doc.external}
+      />
+    );
 
   const pageCount = ready ? pdfState.pages.length : doc.pageCount;
   return (
@@ -152,20 +209,24 @@ export function Viewer({ docId }: { docId: string }) {
         onFit={setFit}
       >
         {!annotations.loading && <AnnotationToolbar docId={docId} />}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Organize pages"
-              disabled={doc.missing}
-              onClick={() => openOrganizer([doc.id])}
-            >
-              <LayoutGridIcon />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Organize pages</TooltipContent>
-        </Tooltip>
+        {doc.external && <ExternalActions doc={doc} />}
+        {/* Organizing creates a library document, so it's for library PDFs only. */}
+        {!doc.external && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Organize pages"
+                disabled={doc.missing}
+                onClick={() => openOrganizer([doc.id])}
+              >
+                <LayoutGridIcon />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Organize pages</TooltipContent>
+          </Tooltip>
+        )}
         <ExportMenu doc={doc} />
       </ViewerToolbar>
       <div className="flex min-h-0 flex-1">

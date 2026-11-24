@@ -68,11 +68,11 @@ fn thumbnail(state: &AppState, uri: &Uri) -> Result<Vec<u8>, AppError> {
     let width = snap_width(query_param(uri, "w").unwrap_or(240));
 
     let row = documents::get(&state.read_db(), &id)?;
-    let cached = thumbnail_path(&state.paths, &row.hash, page, width);
+    let cached = thumbnail_path(&state.paths, row.content_hash(), page, width);
     if let Ok(bytes) = std::fs::read(&cached) {
         return Ok(bytes);
     }
-    let file = state.paths.document_file(&row.file_name);
+    let file = row.source_file(&state.paths);
     if !file.is_file() {
         return Err(AppError::FileMissing("missing".into()));
     }

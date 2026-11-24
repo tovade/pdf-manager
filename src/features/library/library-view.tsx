@@ -1,4 +1,12 @@
-import { FileDownIcon, LayoutGridIcon, ListIcon, PlusIcon, SearchIcon, SearchXIcon } from "lucide-react";
+import {
+  FileDownIcon,
+  FolderOpenIcon,
+  LayoutGridIcon,
+  ListIcon,
+  PlusIcon,
+  SearchIcon,
+  SearchXIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 
 import { ThemeToggle } from "@/components/theme";
@@ -8,6 +16,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { pickAndOpenExternal } from "@/features/external/external";
 import { useCategories } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useSelection } from "@/stores/selection";
@@ -165,6 +174,15 @@ export function LibraryView() {
               <ListIcon />
             </ToggleGroupItem>
           </ToggleGroup>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button size="sm" variant="outline" onClick={() => void pickAndOpenExternal()} className="h-8">
+                <FolderOpenIcon />
+                <span className="hidden md:inline">Open</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Open a PDF to view and edit without adding it to the library</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button size="sm" onClick={importHere} className={cn("h-8")}>

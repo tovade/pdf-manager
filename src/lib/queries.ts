@@ -7,10 +7,37 @@ export const queryKeys = {
   documents: ["documents"] as const,
   categories: ["categories"] as const,
   annotations: (documentId: string) => ["annotations", documentId] as const,
+  /** PDFs opened from outside the library (not part of the collection). */
+  externalDocuments: ["externalDocuments"] as const,
 };
 
 export function useDocuments() {
   return useQuery({ queryKey: queryKeys.documents, queryFn: () => commands.listDocuments() });
+}
+
+export function useExternalDocuments() {
+  return useQuery({
+    queryKey: queryKeys.externalDocuments,
+    queryFn: () => commands.listExternalDocuments(),
+  });
+}
+
+/**
+ * A document by id, whether in the library or opened from outside it. `settled` is true
+ * once both lists are loaded (so a missing `doc` really means it's gone).
+ */
+export function useDocument(id: string): { doc: Document | undefined; settled: boolean } {
+  const { data: docs } = useDocuments();
+  const { data: external } = useExternalDocuments();
+  const doc = docs?.find((d) => d.id === id) ?? external?.find((d) => d.id === id);
+  return { doc, settled: docs !== undefined && external !== undefined };
+}
+
+/** Every known document (library and opened from outside it) by id. */
+export function useAllDocumentsById(): Map<string, Document> {
+  const { data: docs } = useDocuments();
+  const { data: external } = useExternalDocuments();
+  return new Map([...(docs ?? []), ...(external ?? [])].map((d) => [d.id, d]));
 }
 
 export function useCategories() {

@@ -6,6 +6,7 @@ pub mod backup;
 pub mod categories;
 pub mod documents;
 pub mod export;
+pub mod external;
 pub mod forms;
 pub mod ocr;
 pub mod organize;

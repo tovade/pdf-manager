@@ -2,6 +2,8 @@ import { lazy, Suspense, type CSSProperties } from "react";
 
 import { ErrorBoundary } from "@/components/error-boundary";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { useExternalOpens } from "@/features/external/external";
+import { ExternalDialogs } from "@/features/external/external-dialogs";
 import { AppSidebar } from "@/features/library/app-sidebar";
 import { LibraryDnd } from "@/features/library/dnd";
 import { useImport } from "@/features/library/import";
@@ -21,6 +23,7 @@ export default function App() {
   const hasOpenDocs = useUi((s) => s.openDocs.length > 0);
   const { importPaths } = useImport();
   useOsFileDrop((paths, categoryId) => void importPaths(paths, categoryId));
+  useExternalOpens();
 
   const inLibrary = activeTab === LIBRARY_TAB;
   return (
@@ -53,6 +56,7 @@ export default function App() {
         </SidebarInset>
       </SidebarProvider>
       <OrganizerDialog />
+      <ExternalDialogs />
     </LibraryDnd>
   );
 }

@@ -95,16 +95,8 @@ pub fn place_file(tmp: &Path, dest: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// Imports one file. Duplicates (same content hash) are reported, not re-imported.
-pub fn import_file(
-    conn: &Connection,
-    paths: &Paths,
-    probe: &dyn PdfProbe,
-    src: &Path,
-    category_id: Option<&str>,
-    preferred_name: Option<&str>,
-    parent_document_id: Option<&str>,
-) -> AppResult<ImportOutcome> {
+/// Checks that `src` is a file with a `.pdf` extension and a PDF header.
+fn check_pdf_file(src: &Path) -> AppResult<fs::Metadata> {
     let meta = fs::metadata(src).map_err(|_| AppError::FileMissing("File not found".into()))?;
     if !meta.is_file() {
         return Err(AppError::InvalidPdf("Not a file".into()));
@@ -115,7 +107,136 @@ pub fn import_file(
     if !is_pdf_ext || !has_pdf_header(src)? {
         return Err(AppError::InvalidPdf("Not a PDF file".into()));
     }
+    Ok(meta)
+}
 
+/// Opens a PDF from outside the library without importing it: the file stays where it is
+/// and gets an external document row, so it can be annotated and filled like any other.
+/// Opening the same path again reuses its row (and its edits), refreshed if the file changed.
+pub fn open_external(
+    conn: &Connection,
+    probe: &dyn PdfProbe,
+    src: &Path,
+) -> AppResult<DocumentRow> {
+    let meta = check_pdf_file(src)?;
+    let src = plain_canonical(src);
+    let path = src.to_string_lossy().into_owned();
+    let hash = hash_file(&src)?;
+    if let Some(existing) = documents::find_external_by_path(conn, &path)? {
+        if existing.external_hash.as_deref() == Some(hash.as_str()) {
+            return Ok(existing);
+        }
+        let info = probe.probe(&src)?;
+        documents::refresh_external(
+            conn,
+            &existing.id,
+            &hash,
+            i64::from(info.page_count),
+            meta.len() as i64,
+        )?;
+        return documents::get(conn, &existing.id);
+    }
+    let info = probe.probe(&src)?;
+    let id = new_id();
+    let (name_key, sentinel_hash) = documents::external_sentinels(&id);
+    let display_name = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Untitled".into());
+    let file_name = src
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| file_name_for(&display_name));
+    let now = now_ms();
+    let row = DocumentRow {
+        id,
+        display_name,
+        file_name,
+        name_key,
+        hash: sentinel_hash,
+        page_count: i64::from(info.page_count),
+        category_id: None,
+        size_bytes: meta.len() as i64,
+        parent_document_id: None,
+        created_at: now,
+        updated_at: now,
+        external_path: Some(path),
+        external_hash: Some(hash),
+    };
+    documents::insert(conn, &row)?;
+    Ok(row)
+}
+
+/// Canonical path, without the `\\?\` prefix Windows adds (paths must stay comparable and
+/// usable by the asset protocol).
+fn plain_canonical(path: &Path) -> PathBuf {
+    let Ok(canonical) = path.canonicalize() else {
+        return path.to_path_buf();
+    };
+    let s = canonical.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with(r"UNC\") => PathBuf::from(rest),
+        _ => canonical,
+    }
+}
+
+/// Saves an external document into the library: copies its file in (the original stays
+/// untouched) and turns the row into a library document, keeping its id, annotations and
+/// form values. Fails with `AlreadyInLibrary` if the same content is already there.
+pub fn adopt_external(
+    conn: &Connection,
+    paths: &Paths,
+    id: &str,
+    category_id: Option<&str>,
+) -> AppResult<DocumentRow> {
+    let row = documents::get(conn, id)?;
+    let (Some(external), Some(hash)) = (&row.external_path, &row.external_hash) else {
+        return Err(AppError::NotFound(
+            "This PDF is already in the library.".into(),
+        ));
+    };
+    let src = PathBuf::from(external);
+    if !src.is_file() {
+        return Err(AppError::FileMissing(
+            "The file was moved or deleted, so it can't be saved to the library.".into(),
+        ));
+    }
+    if hash_file(&src)? != *hash {
+        return Err(AppError::FileMissing(
+            "The file changed on disk since it was opened. Open it again to save it.".into(),
+        ));
+    }
+    if let Some(existing) = documents::find_by_hash(conn, hash)? {
+        return Err(AppError::AlreadyInLibrary(existing.id));
+    }
+    let display_name = free_name(conn, paths, &sanitize_display_name(&row.display_name))?;
+    let file_name = file_name_for(&display_name);
+    let dest = copy_into_library(paths, &src, &file_name)?;
+    if let Err(e) = documents::adopt_external(
+        conn,
+        id,
+        &display_name,
+        &file_name,
+        &name_key(&display_name),
+        category_id,
+    ) {
+        let _ = fs::remove_file(&dest);
+        return Err(e);
+    }
+    documents::get(conn, id)
+}
+
+/// Imports one file. Duplicates (same content hash) are reported, not re-imported.
+pub fn import_file(
+    conn: &Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    src: &Path,
+    category_id: Option<&str>,
+    preferred_name: Option<&str>,
+    parent_document_id: Option<&str>,
+) -> AppResult<ImportOutcome> {
+    let meta = check_pdf_file(src)?;
     let hash = hash_file(src)?;
     if let Some(existing) = documents::find_by_hash(conn, &hash)? {
         return Ok(ImportOutcome::Duplicate(existing));
@@ -144,6 +265,8 @@ pub fn import_file(
         parent_document_id: parent_document_id.map(str::to_string),
         created_at: now,
         updated_at: now,
+        external_path: None,
+        external_hash: None,
     };
     if let Err(e) = documents::insert(conn, &row) {
         let _ = fs::remove_file(&dest);
@@ -616,6 +739,68 @@ mod tests {
         assert!(!env.paths.document_file("del.pdf").exists());
         assert!(!thumb.exists());
         assert!(documents::list(&env.conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn external_documents_stay_out_of_the_library_until_adopted() {
+        let env = env();
+        let src = write_pdf(&env, "Outside.pdf", "ext");
+        let row = open_external(&env.conn, &FakeProbe, &src).unwrap();
+        assert!(row.is_external());
+        assert_eq!(row.display_name, "Outside");
+        assert_eq!(row.content_hash(), hash_file(&src).unwrap());
+        assert!(documents::list(&env.conn).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&env.paths.library).unwrap().count(), 0);
+        let dto = row.clone().into_dto(&env.paths);
+        assert!(dto.external && !dto.missing);
+
+        // Same path again: same row.
+        let again = open_external(&env.conn, &FakeProbe, &src).unwrap();
+        assert_eq!(again.id, row.id);
+
+        // A library document with the same name doesn't clash.
+        fs::create_dir_all(env.src.join("lib")).unwrap();
+        imported(import(&env, &write_pdf(&env, "lib/Outside.pdf", "other")));
+
+        let adopted = adopt_external(&env.conn, &env.paths, &row.id, None).unwrap();
+        assert_eq!(adopted.id, row.id);
+        assert!(!adopted.is_external());
+        assert_eq!(adopted.display_name, "Outside (2)");
+        assert_eq!(adopted.hash, hash_file(&src).unwrap());
+        assert!(env.paths.document_file(&adopted.file_name).is_file());
+        assert!(src.is_file(), "the original stays");
+        assert_eq!(documents::list(&env.conn).unwrap().len(), 2);
+        assert!(documents::list_external(&env.conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn adopting_content_already_in_the_library_is_refused() {
+        let env = env();
+        let lib = imported(import(&env, &write_pdf(&env, "a.pdf", "same")));
+        let ext = open_external(&env.conn, &FakeProbe, &write_pdf(&env, "b.pdf", "same")).unwrap();
+        match adopt_external(&env.conn, &env.paths, &ext.id, None) {
+            Err(AppError::AlreadyInLibrary(id)) => assert_eq!(id, lib.id),
+            other => panic!("expected AlreadyInLibrary, got {other:?}"),
+        }
+        assert!(documents::get(&env.conn, &ext.id).unwrap().is_external());
+    }
+
+    #[test]
+    fn purging_external_documents_cascades() {
+        let env = env();
+        let ext = open_external(&env.conn, &FakeProbe, &write_pdf(&env, "x.pdf", "x")).unwrap();
+        env.conn
+            .execute(
+                "INSERT INTO form_values (document_id, field_name, data, updated_at) VALUES (?1, 'f', '{}', 0)",
+                [&ext.id],
+            )
+            .unwrap();
+        assert_eq!(documents::delete_externals(&env.conn).unwrap(), 1);
+        let left: i64 = env
+            .conn
+            .query_row("SELECT COUNT(*) FROM form_values", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

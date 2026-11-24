@@ -18,6 +18,7 @@ use crate::error::AppResult;
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/001_init.sql"),
     include_str!("migrations/002_form_values.sql"),
+    include_str!("migrations/003_external_documents.sql"),
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

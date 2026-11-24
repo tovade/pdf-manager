@@ -131,7 +131,7 @@ pub fn compose_document<D: Deref<Target = Connection>>(
         for spec in &request.pages {
             if seen.insert(spec.document_id.clone()) {
                 let row = documents::get(&conn, &spec.document_id)?;
-                if !paths.document_file(&row.file_name).is_file() {
+                if !row.source_file(paths).is_file() {
                     return Err(AppError::FileMissing(format!(
                         "The file for “{}” is missing.",
                         row.display_name
@@ -164,7 +164,7 @@ pub fn compose_document<D: Deref<Target = Connection>>(
             .iter()
             .find(|r| r.id == id)
             .expect("validated above");
-        paths.document_file(&row.file_name)
+        row.source_file(paths)
     };
     let pages: Vec<ComposePage> = request
         .pages
@@ -190,7 +190,7 @@ pub fn compose_document<D: Deref<Target = Connection>>(
                 .get(&r.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            (paths.document_file(&r.file_name), fills_of(values))
+            (r.source_file(paths), fills_of(values))
         })
         .collect();
     let tmp = paths.tmp.join(format!("{}.pdf", new_id()));

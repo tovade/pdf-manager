@@ -149,7 +149,7 @@ pub async fn export_document(
                 forms::list(&db, &id)?,
             )
         };
-        let original = s.paths.document_file(&row.file_name);
+        let original = row.source_file(&s.paths);
         if !original.is_file() {
             return Err(AppError::FileMissing(
                 "The file for this PDF is missing, so it can't be exported.".into(),

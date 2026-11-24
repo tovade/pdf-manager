@@ -196,7 +196,7 @@ pub async fn delete_documents(state: AppStateRef<'_>, ids: Vec<String>) -> AppRe
 pub async fn reveal_document(state: AppStateRef<'_>, id: String) -> AppResult<()> {
     blocking(&state, move |s| {
         let row = documents::get(&s.read_db(), &id)?;
-        let path = s.paths.document_file(&row.file_name);
+        let path = row.source_file(&s.paths);
         if !path.is_file() {
             return Err(AppError::FileMissing(
                 "The file for this PDF is missing.".into(),

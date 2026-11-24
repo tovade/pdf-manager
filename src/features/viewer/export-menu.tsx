@@ -23,7 +23,7 @@ export function ExportMenu({ doc }: { doc: Document }) {
   const hasForm = useFormStore((s) => (s.docs[doc.id]?.fields.length ?? 0) > 0);
   const fillable = useExportPrefs((s) => s.fillableForms);
   const setFillable = useExportPrefs((s) => s.setFillableForms);
-  const run = (fn: (d: Document) => Promise<void>) => {
+  const run = (fn: (d: Document) => Promise<unknown>) => {
     setBusy(true);
     void fn(doc).finally(() => setBusy(false));
   };
@@ -44,9 +44,11 @@ export function ExportMenu({ doc }: { doc: Document }) {
         <DropdownMenuItem onSelect={() => run(exportCopy)}>
           <FileDownIcon /> Export copy…
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => run(saveAsNewVersion)}>
-          <CopyPlusIcon /> Save as new version in library
-        </DropdownMenuItem>
+        {!doc.external && (
+          <DropdownMenuItem onSelect={() => run(saveAsNewVersion)}>
+            <CopyPlusIcon /> Save as new version in library
+          </DropdownMenuItem>
+        )}
         {hasForm && (
           <DropdownMenuCheckboxItem
             checked={fillable}
@@ -57,10 +59,15 @@ export function ExportMenu({ doc }: { doc: Document }) {
             Keep form fields fillable
           </DropdownMenuCheckboxItem>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => run(makeSearchable)}>
-          <ScanTextIcon /> Make searchable (OCR)
-        </DropdownMenuItem>
+        {/* OCR adds a new library document, so it's for library PDFs only. */}
+        {!doc.external && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => run(makeSearchable)}>
+              <ScanTextIcon /> Make searchable (OCR)
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

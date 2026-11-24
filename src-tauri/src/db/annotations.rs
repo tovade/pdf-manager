@@ -305,6 +305,8 @@ mod tests {
                 parent_document_id: None,
                 created_at: 0,
                 updated_at: 0,
+                external_path: None,
+                external_hash: None,
             },
         )
         .unwrap();

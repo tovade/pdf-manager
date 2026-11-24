@@ -2,18 +2,19 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-PDFShelf: a local-first Tauri v2 desktop app (Rust backend + React 19/TypeScript frontend) for importing, organizing, renaming and annotating PDFs. The package manager is **Bun**.
+PDFShelf: a local-first Tauri v2 desktop app (Rust backend + React 19/TypeScript frontend) for importing, organizing, renaming and annotating PDFs, with form filling, page organizing/merging, OCR and whole-library backups. The package manager is **Bun**.
 
 ## Commands
 
 ```sh
 bun install
-bun run fetch-pdfium        # one-time: downloads PDFium into src-tauri/resources/pdfium (only network step)
+bun run fetch-pdfium        # one-time: downloads PDFium into src-tauri/resources/pdfium
+bun run fetch-ocr-models    # one-time: downloads the ocrs models (~12 MB) into src-tauri/resources/ocr
 bun tauri dev               # Vite on :1420 + the app, with hot reload
-bun tauri build             # installers in src-tauri/target/release/bundle/
+bun tauri build             # installers in src-tauri/target/release/bundle/ (msi + nsis on Windows, ~5 min)
 
 bun run typecheck           # tsc for the app and node configs
-bun run lint                # ESLint (typescript-eslint strict, no `any`)
+bun run lint                # ESLint (typescript-eslint strict, no `any`, no `!`)
 bun run format:check        # Prettier (with tailwind plugin)
 bun run test                # Vitest, src/**/*.test.ts, node environment
 bunx vitest run src/features/annotations/geometry.test.ts   # single test file
@@ -21,36 +22,68 @@ bunx vitest run -t "name of test"                            # single test by na
 bun run check:rust          # cargo fmt --check, clippy -D warnings, cargo test
 cd src-tauri && cargo test <name>                            # single Rust test
 bun run verify-export       # export a sample PDF in Rust, re-parse it with pdf.js
-bun run fixtures            # generate test PDFs into fixtures/generated/
+bun run fixtures            # generate test PDFs into fixtures/generated/ (incl. form.pdf with every field type)
+cd src-tauri && cargo test -- --ignored write_scan_sample    # fixtures/generated/scan-sample.pdf (image-only, for OCR)
 ```
+
+The two `fetch-*` scripts are the only network steps; the app itself never goes online. Rust tests use the real PDFium and OCR models, so both must be fetched first.
 
 On Windows, a running dev app locks `pdfium.dll` in `target/debug`; run Rust checks with a separate target dir: `CARGO_TARGET_DIR=target/check cargo clippy`.
 
 ## Architecture
 
 ### Frontend ↔ backend contract
+
 - [src/bindings.ts](src/bindings.ts) is **generated** by tauri-specta — never edit it by hand. It is regenerated on every debug run or with `cd src-tauri && cargo test export_bindings`.
 - Adding a backend command: write it in `src-tauri/src/commands/`, register it in `collect_commands!` in [src-tauri/src/lib.rs](src-tauri/src/lib.rs), then regenerate bindings.
 - The frontend imports commands/types via [src/lib/api.ts](src/lib/api.ts) (re-exports `commands` and types; `errorMessage()` for display).
-- Errors are `AppError` ([src-tauri/src/error.rs](src-tauri/src/error.rs)), serialized as `{ kind, message }` with camelCase kinds so the UI can branch (e.g. `invalidName`, `nameConflict`, `fileInUse`).
+- Errors are `AppError` ([src-tauri/src/error.rs](src-tauri/src/error.rs)), serialized as `{ kind, message }` with camelCase kinds so the UI can branch (e.g. `invalidName`, `nameConflict`, `fileInUse`, `invalidBackup`, `ocrUnavailable`, `cancelled`).
+- Long operations report progress through a `tauri::ipc::Channel` argument (import, backup/restore, OCR).
 
 ### Frontend state
+
 - Server data goes through TanStack Query hooks in [src/lib/queries.ts](src/lib/queries.ts) (`queryKeys` for documents, categories, annotations per doc).
 - UI/client state lives in Zustand stores in `src/stores/` (selection, viewer tabs, UI, library dialogs/rename).
-- Annotations have their own Zustand store ([store.ts](src/features/annotations/store.ts)) with command-based undo/redo ([history.ts](src/features/annotations/history.ts)) and module-level debounced autosave with retries ([autosave.ts](src/features/annotations/autosave.ts)) that flushes on window blur and before close — saves must survive a tab closing.
+- Annotations have their own Zustand store ([store.ts](src/features/annotations/store.ts)) with command-based undo/redo ([history.ts](src/features/annotations/history.ts)) and module-level debounced autosave with retries ([autosave.ts](src/features/annotations/autosave.ts)) that flushes on window blur and before close — saves must survive a tab closing. `flushAll()` also flushes form values; call it before anything that reads them from the database (export, backup, organize, OCR).
+- Undo/redo is **one timeline per document** across annotations and form values ([history/timeline.ts](src/features/history/timeline.ts)): both stores emit new edits via [history/events.ts](src/features/history/events.ts); shortcuts and the toolbar call `undoDoc`/`redoDoc`, never a store's own `undo`.
 - UI components in `src/components/ui/` are shadcn/ui (Tailwind v4); path alias `@` → `src`.
 
 ### Backend (`src-tauri/src/`)
-- `AppState` ([state.rs](src-tauri/src/state.rs)) holds two SQLite connections: `db()` (writer) and `read_db()` (reader, WAL) so listing/thumbnails aren't blocked by long imports. Migrations are in `db/migrations/`.
-- `storage/` keeps library files in sync with the database: files are stored as `<display name>.pdf`, so renaming in-app renames the file on disk (with rollback if the DB update fails). Imports copy files and dedupe by content hash.
-- **PDFium is not thread-safe**: all PDF work (probe/validation, thumbnails, export) runs as jobs on a single worker thread ([pdf/worker.rs](src-tauri/src/pdf/worker.rs)). The worker keeps the last doc open briefly — call `PdfWorker::release()` before renaming/deleting files, or Windows will refuse with a sharing violation. `PdfProbe` trait exists so storage logic is testable without PDFium.
-- `protocol.rs` serves the `thumb://` scheme: lazily rendered thumbnails cached by content hash (renames don't invalidate).
-- Viewing uses pdf.js on the frontend; PDFium (backend) is used only for thumbnails, validation and export.
+
+- `AppState` ([state.rs](src-tauri/src/state.rs)) holds two SQLite connections: `db()` (writer) and `read_db()` (reader, WAL) so listing/thumbnails aren't blocked by long imports, plus the PDFium worker and the OCR engine. Migrations are in `db/migrations/` (append new ones, never edit shipped ones).
+- `storage/` keeps library files in sync with the database: files are stored as `<display name>.pdf`, so renaming in-app renames the file on disk (with rollback if the DB update fails). Imports copy files and dedupe by content hash. `storage::import_file(..., parent)` is how every derived PDF (export version, organized, OCR) enters the library.
+- **PDFium is not thread-safe**: all PDF work runs as jobs on a single worker thread ([pdf/worker.rs](src-tauri/src/pdf/worker.rs)). The worker keeps the last doc open briefly — call `PdfWorker::release()` before renaming/deleting files, or Windows will refuse with a sharing violation. `PdfProbe` (and `organize::Composer`) are traits so logic is testable without PDFium.
+- Raw PDFium calls that pdfium-render doesn't wrap (form-fill engine, moving/deleting/importing pages, flattening, saving) go through the safe wrapper in [pdf/raw.rs](src-tauri/src/pdf/raw.rs); keep all `unsafe` there. Documents are opened from memory so any file name works.
+- `protocol.rs` serves the `thumb://` scheme: lazily rendered thumbnails cached by content hash (renames don't invalidate). Thumbnails show the PDF's own form values, not entered ones.
+- Viewing uses pdf.js on the frontend; PDFium (backend) does thumbnails, validation, export, form filling, page organizing and OCR rendering.
 
 ### Annotations coordinate model
-- Annotations are stored per page in **PDF user space** (points, origin bottom-left of the *unrotated* page), independent of zoom/rotation.
+
+- Annotations are stored per page in **PDF user space** (points, origin bottom-left of the _unrotated_ page), independent of zoom/rotation.
 - On screen, each page has an SVG overlay whose transform maps user space to display. Text is laid out with the bundled Noto Sans ([assets/fonts](assets/fonts)) and the wrapped lines are saved, so export matches the screen.
 - On export, Rust redraws the same geometry with PDFium (pen = filled outlines via perfect-freehand, highlighter = multiply blend, text = embedded-font text objects rotated upright). **The original PDF is never modified** — export writes a new file. Frontend geometry/text-layout changes must stay consistent with `pdf/export.rs`; the Rust export round-trip test checks pixel positions predicted by the frontend math, including rotated pages.
 
+### Forms ([src/features/forms/](src/features/forms))
+
+- Fields come from pdf.js widget annotations (`fields.ts`, parsed defensively; `getFieldObjects()` is a cheap "has a form?" check). Values live in the form store (`store.ts`) and are saved per document in the `form_values` table; a value equal to the PDF's own is forgotten.
+- **Display:** entered values are written into `pdf.annotationStorage` (`storage.ts`) and pages render with `AnnotationMode.ENABLE_STORAGE`, so pdf.js draws filled fields in the PDF's own look. The overlay (`form-layer.tsx`) only provides transparent controls (and draws signatures).
+- Acrobat format/keystroke/calculate scripts (`AFNumber_Format`, `AFSimple_Calculate`, …) are **parsed, never executed** (`acrobat.ts`); anything else is ignored.
+- **Export:** `pdf/form_fill.rs` writes values into the real fields with PDFium's form engine (then flattens unless "keep fillable"); fields it can't fill and signatures fall back to the saved `widgets[].drawing` (annotation payloads) in `pdf/export.rs`.
+- **Organizing:** if the first source has a form, `pdf/rearrange.rs` edits that PDF in place (keeps its AcroForm); other/repeated pages come from flattened-with-values copies.
+
+### Other features
+
+- **Backup** ([backup/mod.rs](src-tauri/src/backup/mod.rs)): one zip (`manifest.json`, `data.json`, `files/<doc id>.pdf`). Restore _merges_ (never deletes/overwrites); new data fields must be `#[serde(default)]` so old backups still restore.
+- **Organize/merge** ([organize.rs](src-tauri/src/organize.rs)): always a new document; annotations are copied by page (rotation only changes `/Rotate`, so no coordinate math).
+- **OCR** ([ocr.rs](src-tauri/src/ocr.rs), [searchable.rs](src-tauri/src/searchable.rs), [pdf/ocr_layer.rs](src-tauri/src/pdf/ocr_layer.rs)): pages render on the PDFium worker, ocrs recognizes on the command's thread, words go back as invisible text (mapped with `pixels_to_points`, which handles rotation). Latin script only.
+- **Opened (external) PDFs** ([commands/external.rs](src-tauri/src/commands/external.rs), [features/external/](src/features/external)): "Open with", CLI args (single-instance plugin forwards them as an `open-files` event; startup args via `take_pending_opens`) and "Open" in the library header. They get a real `documents` row with `external_path` set (sentinel `name_key`/`hash`, real hash in `external_hash`), so annotations/forms/export work by id; `documents::list` excludes them (and so do backups). Read files via `DocumentRow::source_file`, never `paths.document_file` directly. "Save to library" converts the row in place (same id); rows are purged on startup. Organize and OCR are hidden for them since they create library documents.
+
+### PDFium gotchas (learned the hard way)
+
+- Text extraction returns nothing for pages displayed at 90°/270° — test text on upright pages, rotation via thumbnail shape.
+- Mouse clicks via `FORM_OnLButtonDown/Up` don't commit checkbox/radio values; use focus + `FORM_OnChar` (Space), see `RawForm::press`.
+- `FPDFPage_Flatten` flattens _all_ annotations on the page, so only flatten documents that have a form.
+
 ### Security
+
 Tauri capabilities are intentionally minimal (`core:default`, window `destroy`, dialog open/save); the asset protocol is limited to the library folder. Don't widen these without reason.

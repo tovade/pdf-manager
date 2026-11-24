@@ -33,6 +33,10 @@ pub enum AppError {
     OcrUnavailable(String),
     #[error("{0}")]
     Cancelled(String),
+    /// Saving an opened PDF to the library found the same content already there; the
+    /// message is the existing document's id.
+    #[error("This PDF is already in your library")]
+    AlreadyInLibrary(String),
     #[error("{0}")]
     Internal(String),
 }

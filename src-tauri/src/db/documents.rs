@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use specta::Type;
@@ -20,6 +22,11 @@ pub struct DocumentRow {
     pub parent_document_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Set for a PDF opened from outside the library (not part of the collection). Its file
+    /// stays where it is, and `name_key`/`hash` hold sentinels so they never collide with
+    /// library documents; the real content hash is in `external_hash`.
+    pub external_path: Option<String>,
+    pub external_hash: Option<String>,
 }
 
 /// Document as seen by the frontend.
@@ -40,18 +47,38 @@ pub struct Document {
     pub path: String,
     /// True if the file is no longer on disk.
     pub missing: bool,
+    /// Opened from outside the library: not in the collection until saved to it.
+    pub external: bool,
 }
 
 impl DocumentRow {
+    /// The file to read this document from: the library copy, or the external file.
+    pub fn source_file(&self, paths: &Paths) -> PathBuf {
+        match &self.external_path {
+            Some(path) => PathBuf::from(path),
+            None => paths.document_file(&self.file_name),
+        }
+    }
+
+    /// Hash of the file's content (thumbnails are cached by it).
+    pub fn content_hash(&self) -> &str {
+        self.external_hash.as_deref().unwrap_or(&self.hash)
+    }
+
+    pub fn is_external(&self) -> bool {
+        self.external_path.is_some()
+    }
+
     pub fn into_dto(self, paths: &Paths) -> Document {
-        let file = paths.document_file(&self.file_name);
+        let file = self.source_file(paths);
         Document {
             missing: !file.is_file(),
             path: file.to_string_lossy().into_owned(),
+            external: self.is_external(),
+            hash: self.content_hash().to_string(),
             id: self.id,
             display_name: self.display_name,
             file_name: self.file_name,
-            hash: self.hash,
             page_count: self.page_count,
             category_id: self.category_id,
             size_bytes: self.size_bytes,
@@ -63,7 +90,7 @@ impl DocumentRow {
 }
 
 const COLUMNS: &str = "id, display_name, file_name, name_key, hash, page_count, category_id, \
-                       size_bytes, parent_document_id, created_at, updated_at";
+                       size_bytes, parent_document_id, created_at, updated_at, external_path,                        external_hash";
 
 fn row_to_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentRow> {
     Ok(DocumentRow {
@@ -78,12 +105,14 @@ fn row_to_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentRow> {
         parent_document_id: r.get(8)?,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
+        external_path: r.get(11)?,
+        external_hash: r.get(12)?,
     })
 }
 
 pub fn list(conn: &Connection) -> AppResult<Vec<DocumentRow>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM documents ORDER BY display_name COLLATE NOCASE"
+        "SELECT {COLUMNS} FROM documents WHERE external_path IS NULL          ORDER BY display_name COLLATE NOCASE"
     ))?;
     let rows = stmt.query_map([], row_to_document)?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -123,7 +152,7 @@ pub fn name_key_taken(
 
 pub fn insert(conn: &Connection, row: &DocumentRow) -> AppResult<()> {
     conn.execute(
-        &format!("INSERT INTO documents ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
+        &format!("INSERT INTO documents ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
         params![
             row.id,
             row.display_name,
@@ -135,7 +164,9 @@ pub fn insert(conn: &Connection, row: &DocumentRow) -> AppResult<()> {
             row.size_bytes,
             row.parent_document_id,
             row.created_at,
-            row.updated_at
+            row.updated_at,
+            row.external_path,
+            row.external_hash
         ],
     )?;
     Ok(())
@@ -192,4 +223,71 @@ pub fn set_timestamps(
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
     conn.execute("DELETE FROM documents WHERE id = ?1", [id])?;
     Ok(())
+}
+
+/// Sentinel `name_key`/`hash` values for an external document (they can never match a real
+/// name key, which ends in ".pdf", or a BLAKE3 hex digest).
+pub fn external_sentinels(id: &str) -> (String, String) {
+    (format!("\u{1}ext:{id}"), format!("ext:{id}"))
+}
+
+/// External documents currently open (not part of the library).
+pub fn list_external(conn: &Connection) -> AppResult<Vec<DocumentRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM documents WHERE external_path IS NOT NULL ORDER BY created_at"
+    ))?;
+    let rows = stmt.query_map([], row_to_document)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn find_external_by_path(conn: &Connection, path: &str) -> AppResult<Option<DocumentRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM documents WHERE external_path = ?1"),
+            [path],
+            row_to_document,
+        )
+        .optional()?)
+}
+
+/// Updates an external document after its file changed on disk.
+pub fn refresh_external(
+    conn: &Connection,
+    id: &str,
+    hash: &str,
+    page_count: i64,
+    size_bytes: i64,
+) -> AppResult<()> {
+    conn.execute(
+        "UPDATE documents SET external_hash = ?2, page_count = ?3, size_bytes = ?4, updated_at = ?5 \
+         WHERE id = ?1 AND external_path IS NOT NULL",
+        params![id, hash, page_count, size_bytes, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Turns an external document into a library document stored as `file_name`.
+pub fn adopt_external(
+    conn: &Connection,
+    id: &str,
+    display_name: &str,
+    file_name: &str,
+    name_key: &str,
+    category_id: Option<&str>,
+) -> AppResult<()> {
+    let changed = conn.execute(
+        "UPDATE documents SET display_name = ?2, file_name = ?3, name_key = ?4, \
+         hash = external_hash, category_id = ?5, external_path = NULL, external_hash = NULL, \
+         updated_at = ?6 WHERE id = ?1 AND external_path IS NOT NULL",
+        params![id, display_name, file_name, name_key, category_id, now_ms()],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound("Document not found".into()));
+    }
+    Ok(())
+}
+
+/// Removes every external document (their annotations and form values cascade).
+pub fn delete_externals(conn: &Connection) -> AppResult<usize> {
+    Ok(conn.execute("DELETE FROM documents WHERE external_path IS NOT NULL", [])?)
 }

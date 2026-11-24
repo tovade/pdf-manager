@@ -39,21 +39,24 @@ export const useExportPrefs = create<ExportPrefs>()((set) => ({
 
 const fillableForms = () => useExportPrefs.getState().fillableForms;
 
-/** Exports a copy to a location the user picks (outside the library). */
-export async function exportCopy(doc: Document): Promise<void> {
+/** Exports a copy to a location the user picks (outside the library). Resolves to whether
+ * a file was written. */
+export async function exportCopy(doc: Document): Promise<boolean> {
   await Promise.all([saveNow(doc.id), saveFormsNow(doc.id)]);
   const dest = await save({
     title: "Export PDF with annotations",
     defaultPath: `${doc.displayName} (annotated).pdf`,
     filters: [{ name: "PDF document", extensions: ["pdf"] }],
   });
-  if (!dest) return;
+  if (!dest) return false;
   const id = toast.loading("Exporting…");
   try {
     const result = await commands.exportDocument(doc.id, { kind: "copy", dest }, fillableForms());
     toast.success("Exported", { id, description: result.path });
+    return true;
   } catch (error) {
     toast.error("Export failed", { id, description: errorMessage(error) });
+    return false;
   }
 }
 

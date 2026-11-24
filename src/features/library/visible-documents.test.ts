@@ -17,6 +17,7 @@ const doc = (id: string, displayName: string, categoryId: string | null): Docume
   updatedAt: 0,
   path: "",
   missing: false,
+  external: false,
 });
 
 const docs = [doc("1", "Tax Return 2024", "tax"), doc("2", "Résumé", null), doc("3", "Lease", "home")];
