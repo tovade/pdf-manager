@@ -34,6 +34,8 @@ const OVERSCAN = 1;
 
 export interface PagesViewApi {
   scrollToPage: (index: number) => void;
+  /** Scrolls so `fraction` of the way down page `index` sits a third of the way down the view. */
+  scrollToPoint: (index: number, fraction: number) => void;
   /** Moves keyboard focus to the scroll area (for arrow/PageUp/PageDown scrolling). */
   focus: () => void;
 }
@@ -133,9 +135,16 @@ export function PagesView({
         const top = offsets[Math.max(0, Math.min(pages.length - 1, index))];
         if (el && top !== undefined) el.scrollTo({ top: top - PAGE_PADDING / 2, behavior: "instant" });
       },
+      scrollToPoint: (index: number, fraction: number) => {
+        const el = scrollRef.current;
+        if (!el) return;
+        const page = Math.max(0, Math.min(pages.length - 1, index));
+        const top = scrollTopFor(pages, zoom, { page, fraction, viewportY: el.clientHeight / 3 });
+        el.scrollTo({ top, behavior: "instant" });
+      },
       focus: () => scrollRef.current?.focus({ preventScroll: true }),
     }),
-    [offsets, pages.length],
+    [offsets, pages, zoom],
   );
 
   const items: ReactNode[] = [];

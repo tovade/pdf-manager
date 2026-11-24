@@ -12,7 +12,7 @@ function isEditable(el: EventTarget | null): boolean {
 }
 
 /**
- * Annotation shortcuts for the active viewer: tool keys (V P H T R O L A E), Esc, Delete,
+ * Annotation shortcuts for the active viewer: tool keys (V P H T N R O L A E), Esc, Delete,
  * ⌘/Ctrl+Z undo, ⇧⌘Z / Ctrl+Y redo, arrow keys nudge the selection (Shift = 10 pt).
  */
 export function useAnnotationShortcuts(docId: string, active: boolean, pages: readonly PageInfo[]): void {

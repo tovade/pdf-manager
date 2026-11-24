@@ -4,7 +4,7 @@ import type { AnnotationPayload } from "@/lib/api";
 
 import { polygonPath, polylinePath } from "./freehand";
 import { arrowHead, userToDisplay, type PageBox } from "./geometry";
-import { HIGHLIGHTER_OPACITY, type PayloadOf } from "./shapes";
+import { HIGHLIGHTER_OPACITY, noteDisplayRect, type PayloadOf } from "./shapes";
 import { baselineOffset, TEXT_FONT_FAMILY, TEXT_PADDING } from "./text-layout";
 
 /** Draws a non-text annotation in user space (inside the user→display transform group). */
@@ -84,6 +84,7 @@ export const UserSpaceShape = memo(function UserSpaceShape({ payload }: { payloa
       );
     }
     case "text":
+    case "note":
       return null;
   }
 });
@@ -110,5 +111,42 @@ export const DisplayText = memo(function DisplayText({
         </tspan>
       ))}
     </text>
+  );
+});
+
+/** Draws a sticky note's icon in display space (a note with a folded corner). */
+export const DisplayNote = memo(function DisplayNote({
+  payload,
+  box,
+}: {
+  payload: PayloadOf<"note">;
+  box: PageBox;
+}) {
+  const { x, y, width: s } = noteDisplayRect(box, payload);
+  const fold = s * 0.3;
+  return (
+    <g>
+      <title>{payload.text}</title>
+      <path
+        d={`M${x} ${y}h${s}v${s - fold}l${-fold} ${fold}h${fold - s}Z`}
+        fill={payload.color}
+        stroke="rgb(0 0 0 / 0.45)"
+        strokeWidth={0.75}
+        strokeLinejoin="round"
+      />
+      <path
+        d={`M${x + s} ${y + s - fold}h${-fold}v${fold}`}
+        fill="rgb(0 0 0 / 0.15)"
+        stroke="rgb(0 0 0 / 0.45)"
+        strokeWidth={0.75}
+        strokeLinejoin="round"
+      />
+      <path
+        d={[0.3, 0.5, 0.7].map((f) => `M${x + s * 0.2} ${y + s * f}h${s * (f < 0.6 ? 0.6 : 0.35)}`).join("")}
+        stroke="rgb(0 0 0 / 0.5)"
+        strokeWidth={1.25}
+        strokeLinecap="round"
+      />
+    </g>
   );
 });

@@ -71,13 +71,14 @@ export const useAnnotationStore = create<AnnotationStore>()((set, get) => ({
 // ---- tools ----------------------------------------------------------------------------
 
 export type Tool =
-  "select" | "pen" | "highlighter" | "text" | "rect" | "ellipse" | "line" | "arrow" | "eraser";
+  "select" | "pen" | "highlighter" | "text" | "note" | "rect" | "ellipse" | "line" | "arrow" | "eraser";
 
 export const TOOL_KEYS: Record<string, Tool> = {
   v: "select",
   p: "pen",
   h: "highlighter",
   t: "text",
+  n: "note",
   r: "rect",
   o: "ellipse",
   l: "line",
@@ -95,6 +96,7 @@ export const PEN_COLORS = [
   "#ffffff",
 ] as const;
 export const HIGHLIGHTER_COLORS = ["#facc15", "#4ade80", "#38bdf8", "#f472b6", "#fb923c"] as const;
+export const NOTE_COLORS = HIGHLIGHTER_COLORS;
 
 export interface ToolSettings {
   tool: Tool;
@@ -107,6 +109,7 @@ export interface ToolSettings {
   shapeFill: boolean;
   textColor: string;
   fontSize: number;
+  noteColor: string;
 }
 
 interface ToolStore extends ToolSettings {
@@ -126,6 +129,7 @@ export const useToolStore = create<ToolStore>()(
       shapeFill: false,
       textColor: "#111827",
       fontSize: 14,
+      noteColor: "#facc15",
       set: (patch) => set(patch),
     }),
     {
@@ -149,7 +153,7 @@ export const NO_SELECTION: readonly string[] = Object.freeze([]);
 interface AnnotationUi {
   docId: string | null;
   selected: readonly string[];
-  /** Text box currently in edit mode. */
+  /** Text box or note currently in edit mode. */
   editing: string | null;
   select: (docId: string, ids: readonly string[]) => void;
   setEditing: (docId: string, id: string | null) => void;

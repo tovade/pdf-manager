@@ -20,7 +20,8 @@ import {
   type Rect,
 } from "./geometry";
 import { nextZ, type Change } from "./history";
-import { DisplayText, UserSpaceShape } from "./render";
+import { NoteCard, NoteEditor } from "./note-editor";
+import { DisplayNote, DisplayText, UserSpaceShape } from "./render";
 import {
   displayBounds,
   displayDeltaToUser,
@@ -57,6 +58,7 @@ const CURSORS: Record<Tool, string> = {
   pen: "crosshair",
   highlighter: "crosshair",
   text: "text",
+  note: "copy",
   rect: "crosshair",
   ellipse: "crosshair",
   line: "crosshair",
@@ -237,6 +239,14 @@ export const AnnotationLayer = memo(function AnnotationLayer({
       capture();
       return;
     }
+    if (tool === "note") {
+      e.preventDefault();
+      startTextEdit(
+        newAnnotation({ kind: "note", x: p[0], y: p[1], text: "", color: settings().noteColor }),
+        true,
+      );
+      return;
+    }
     if (tool === "text") {
       e.preventDefault();
       const s = settings();
@@ -369,7 +379,7 @@ export const AnnotationLayer = memo(function AnnotationLayer({
   const onDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (tool !== "select" || textEdit) return;
     const hit = topHit(userPoint(e));
-    if (hit?.payload.kind === "text") startTextEdit(hit, false);
+    if (hit?.payload.kind === "text" || hit?.payload.kind === "note") startTextEdit(hit, false);
   };
 
   const startHandleDrag = (e: ReactPointerEvent, a: Annotation, handle: Handle | 1 | 2) => {
@@ -393,6 +403,21 @@ export const AnnotationLayer = memo(function AnnotationLayer({
   const finishTextEdit = (text: string, edit: TextEdit) => {
     setTextEdit(null);
     const p = edit.annotation.payload;
+    if (p.kind === "note") {
+      const comment = text.trim();
+      // An empty new note is a cancelled one; an existing note keeps its icon.
+      if (edit.isNew && !comment) {
+        select(docId, []);
+        return;
+      }
+      if (comment !== p.text) {
+        const next = { ...edit.annotation, payload: { ...p, text: comment } };
+        commit(docId, [{ id: next.id, before: edit.isNew ? null : edit.annotation, after: next }]);
+      }
+      select(docId, [edit.annotation.id]);
+      if (edit.isNew) useToolStore.getState().set({ tool: "select" });
+      return;
+    }
     if (p.kind !== "text") return;
     const trimmed = text.replace(/\s+$/, "");
     if (!trimmed) {
@@ -436,7 +461,12 @@ export const AnnotationLayer = memo(function AnnotationLayer({
         {shown.map((a) =>
           a.payload.kind === "text" && a.id !== editingId ? (
             <DisplayText key={a.id} payload={a.payload} box={box} />
+          ) : a.payload.kind === "note" ? (
+            <DisplayNote key={a.id} payload={a.payload} box={box} />
           ) : null,
+        )}
+        {textEdit?.isNew && textEdit.annotation.payload.kind === "note" && (
+          <DisplayNote payload={textEdit.annotation.payload} box={box} />
         )}
 
         {!textEdit &&
@@ -497,7 +527,25 @@ export const AnnotationLayer = memo(function AnnotationLayer({
             );
           })}
       </svg>
-      {textEdit && (
+      {!textEdit && selectedOnPage.length === 1 && selectedOnPage[0]?.payload.kind === "note" && (
+        <NoteCard
+          payload={selectedOnPage[0].payload}
+          box={box}
+          scale={scale}
+          pageWidth={size.width * scale}
+        />
+      )}
+      {textEdit?.annotation.payload.kind === "note" && (
+        <NoteEditor
+          key={textEdit.annotation.id}
+          annotation={textEdit.annotation}
+          box={box}
+          scale={scale}
+          pageWidth={size.width * scale}
+          onDone={(text) => finishTextEdit(text, textEdit)}
+        />
+      )}
+      {textEdit?.annotation.payload.kind === "text" && (
         <TextEditor
           key={textEdit.annotation.id}
           edit={textEdit}

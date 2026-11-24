@@ -31,6 +31,16 @@ const rect: AnnotationPayload = {
 };
 
 describe("hitTest", () => {
+  it("hits a note's icon around its centre on any rotation", () => {
+    const note: AnnotationPayload = { kind: "note", x: 300, y: 400, text: "hi", color: "#facc15" };
+    for (const box of [box0, box90]) {
+      expect(hitTest(note, box, [309, 391], 0)).toBe(true);
+      expect(hitTest(note, box, [312, 400], 0)).toBe(false);
+      expect(displayBounds(note, box)).toMatchObject({ width: 20, height: 20 });
+    }
+    expect(translate(note, 5, -5)).toMatchObject({ x: 305, y: 395 });
+  });
+
   it("hits lines within tolerance", () => {
     expect(hitTest(line, box0, [50, 3], 3)).toBe(true);
     expect(hitTest(line, box0, [50, 10], 3)).toBe(false);

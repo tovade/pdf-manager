@@ -11,6 +11,7 @@ import {
   PenLineIcon,
   Redo2Icon,
   SquareIcon,
+  StickyNoteIcon,
   TypeIcon,
   Undo2Icon,
   type LucideIcon,
@@ -34,6 +35,7 @@ import { isMac } from "@/stores/selection";
 import {
   HIGHLIGHTER_COLORS,
   NO_SELECTION,
+  NOTE_COLORS,
   PEN_COLORS,
   useAnnotationStore,
   useAnnotationUi,
@@ -49,6 +51,7 @@ const TOOLS: { tool: Tool; key: string; icon: LucideIcon }[] = [
   { tool: "pen", key: "P", icon: PenLineIcon },
   { tool: "highlighter", key: "H", icon: HighlighterIcon },
   { tool: "text", key: "T", icon: TypeIcon },
+  { tool: "note", key: "N", icon: StickyNoteIcon },
   { tool: "rect", key: "R", icon: SquareIcon },
   { tool: "ellipse", key: "O", icon: CircleIcon },
   { tool: "line", key: "L", icon: MinusIcon },
@@ -80,6 +83,8 @@ function styleFields(kind: Tool | AnnotationPayload["kind"]) {
       } as const;
     case "text":
       return { colorKey: "textColor", widthKey: null, colors: PEN_COLORS, width: null } as const;
+    case "note":
+      return { colorKey: "noteColor", widthKey: null, colors: NOTE_COLORS, width: null } as const;
     default:
       return null;
   }

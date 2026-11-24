@@ -98,7 +98,12 @@ outline?: ([number, number])[] } | { kind: "highlighter"; points: ([number, numb
  */
 { kind: "text"; x: number; y: number; width: number; height: number; text: string; fontSize: number; color: string; lines: string[]; 
 /**  Page rotation (degrees) at creation time, so the text reads upright. */
-rotation: number } | { kind: "rect"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "ellipse"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "line"; x1: number; y1: number; x2: number; y2: number; color: string; width: number } | { kind: "arrow"; x1: number; y1: number; x2: number; y2: number; color: string; width: number };
+rotation: number } | { kind: "rect"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "ellipse"; x: number; y: number; width: number; height: number; stroke: string; fill: string | null; strokeWidth: number } | { kind: "line"; x1: number; y1: number; x2: number; y2: number; color: string; width: number } | { kind: "arrow"; x1: number; y1: number; x2: number; y2: number; color: string; width: number } | 
+/**
+ *  A sticky note: an icon centred on `x, y` (user space) carrying a text comment.
+ *  Exported as a real PDF text (note) annotation, so other viewers show the comment.
+ */
+{ kind: "note"; x: number; y: number; text: string; color: string };
 
 export type AppError = { kind: "io"; message: string } | { kind: "database"; message: string } | { kind: "notFound"; message: string } | { kind: "invalidName"; message: string } | { kind: "nameConflict"; message: string } | { kind: "invalidPdf"; message: string } | { kind: "passwordProtected"; message: string } | { kind: "fileMissing"; message: string } | { kind: "fileInUse"; message: string } | { kind: "pdf"; message: string } | { kind: "invalidBackup"; message: string } | { kind: "ocrUnavailable"; message: string } | { kind: "cancelled"; message: string } | 
 /**

@@ -11,6 +11,8 @@ export interface DocViewState {
   /** Fraction scrolled into the current page, to restore the exact position. */
   fraction: number;
   showThumbnails: boolean;
+  /** The annotations panel on the right. */
+  showAnnotations: boolean;
 }
 
 export const DEFAULT_VIEW: DocViewState = {
@@ -19,6 +21,7 @@ export const DEFAULT_VIEW: DocViewState = {
   page: 0,
   fraction: 0,
   showThumbnails: true,
+  showAnnotations: false,
 };
 
 interface ViewerStore {

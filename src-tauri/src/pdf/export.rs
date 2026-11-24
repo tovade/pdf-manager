@@ -22,6 +22,8 @@ const TEXT_PADDING: f64 = 4.0;
 const LINE_HEIGHT: f64 = 1.3;
 const BASELINE: f64 = 1.0;
 const HIGHLIGHTER_OPACITY: f64 = 0.35;
+/// Side of a sticky note's icon in points (`NOTE_SIZE` in `shapes.ts`).
+pub const NOTE_SIZE: f64 = 20.0;
 
 fn pdf_err(e: PdfiumError) -> AppError {
     AppError::Pdf(e.to_string())
@@ -147,6 +149,25 @@ fn draw<'a>(
     font: Option<PdfFontToken>,
     payload: &AnnotationPayload,
 ) -> AppResult<()> {
+    if let AnnotationPayload::Note { x, y, text, color } = payload {
+        // A real PDF note (not page content), so other viewers show the comment.
+        let half = NOTE_SIZE / 2.0;
+        let mut note = page
+            .annotations_mut()
+            .create_text_annotation(text)
+            .map_err(pdf_err)?;
+        note.set_bounds(PdfRect::new(
+            pt(y - half),
+            pt(x - half),
+            pt(y + half),
+            pt(x + half),
+        ))
+        .map_err(pdf_err)?;
+        note.set_stroke_color(parse_color(color, 1.0))
+            .map_err(pdf_err)?;
+        return Ok(());
+    }
+
     let objects = page.objects_mut();
     let mut add = |path: Option<PdfPagePathObject<'a>>| add_path(objects, path);
 
@@ -325,6 +346,7 @@ fn draw<'a>(
                 objects.add_text_object(text).map_err(pdf_err)?;
             }
         }
+        AnnotationPayload::Note { .. } => unreachable!("notes are handled above"),
     }
     Ok(())
 }
