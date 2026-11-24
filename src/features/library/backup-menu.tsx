@@ -21,6 +21,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
+import { t } from "@/lib/i18n";
+
 import { backUpLibrary, pickBackupFile, restoreLibrary } from "./backup";
 
 /** Sidebar-footer menu: back up the whole library, or merge a backup back in. */
@@ -50,16 +52,16 @@ export function BackupMenu() {
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Backup" disabled={busy}>
+              <Button variant="ghost" size="icon-sm" aria-label={t("backup.menu")} disabled={busy}>
                 <EllipsisVerticalIcon />
               </Button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
-          <TooltipContent>Backup</TooltipContent>
+          <TooltipContent>{t("backup.menu")}</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end" side="top">
           <DropdownMenuItem onSelect={() => void run(backUpLibrary)}>
-            <DatabaseBackupIcon /> Back up library…
+            <DatabaseBackupIcon /> {t("backup.backUp")}
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() =>
@@ -68,7 +70,7 @@ export function BackupMenu() {
               })
             }
           >
-            <ArchiveRestoreIcon /> Restore from backup…
+            <ArchiveRestoreIcon /> {t("backup.restoreFrom")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -76,15 +78,12 @@ export function BackupMenu() {
       <AlertDialog open={toRestore !== null} onOpenChange={(open) => !open && setToRestore(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Restore this backup?</AlertDialogTitle>
-            <AlertDialogDescription>
-              PDFs, categories and annotations from the backup that aren’t in your library yet will be added.
-              Nothing already in your library is changed or removed.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{t("backup.confirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("backup.confirmDescription")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmRestore}>Restore</AlertDialogAction>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmRestore}>{t("common.restore")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

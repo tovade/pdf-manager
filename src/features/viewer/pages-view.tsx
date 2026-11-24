@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { useElementSize } from "@/hooks/use-element-size";
+import { t } from "@/lib/i18n";
 
 import {
   anchorAt,
@@ -155,7 +156,8 @@ export function PagesView({
     <div
       ref={scrollRef}
       tabIndex={0}
-      aria-label="Document pages"
+      role="region"
+      aria-label={t("viewer.documentPages")}
       onScroll={updateRange}
       className="h-full overflow-auto bg-canvas outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >

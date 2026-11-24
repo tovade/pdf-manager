@@ -30,6 +30,10 @@ interface UiState {
 
 export const LIBRARY_TAB = "library";
 
+/** DOM ids linking a tab (in the tab strip) and its panel. */
+export const tabId = (id: string) => `tab-${id}`;
+export const tabPanelId = (id: string) => `tabpanel-${id}`;
+
 export function clampSidebar(width: number): number {
   return Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)));
 }

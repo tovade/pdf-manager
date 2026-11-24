@@ -5,7 +5,7 @@ import { useCallback } from "react";
 import { toast } from "sonner";
 
 import { commands, errorMessage, type ImportProgress, type ImportReport } from "@/lib/api";
-import { pluralize } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { invalidateLibrary } from "@/lib/queries";
 import { useSelection } from "@/stores/selection";
 
@@ -15,29 +15,38 @@ function summarize(report: ImportReport): void {
   if (duplicates.length) {
     const names = duplicates
       .slice(0, 3)
-      .map((d) => `"${d.fileName}" is already in the library as "${d.existing.displayName}"`);
+      .map((d) => t("import.duplicate", { file: d.fileName, existing: d.existing.displayName }));
     lines.push(...names);
-    if (duplicates.length > 3) lines.push(`…and ${duplicates.length - 3} more duplicates`);
+    if (duplicates.length > 3) lines.push(t("import.moreDuplicates", { count: duplicates.length - 3 }));
   }
   if (failed.length) {
     lines.push(...failed.slice(0, 4).map((f) => `${f.fileName}: ${f.error.message}`));
-    if (failed.length > 4) lines.push(`…and ${failed.length - 4} more failed`);
+    if (failed.length > 4) lines.push(t("import.moreFailed", { count: failed.length - 4 }));
   }
   const description = lines.join("\n") || undefined;
   if (imported.length && !failed.length) {
-    toast.success(`Imported ${pluralize(imported.length, "PDF")}`, { description });
+    toast.success(t("import.imported", { count: imported.length }), { description });
   } else if (imported.length) {
-    toast.warning(`Imported ${imported.length} of ${imported.length + failed.length + duplicates.length}`, {
-      description,
-      duration: 10_000,
-    });
+    toast.warning(
+      t("import.partial", {
+        imported: imported.length,
+        total: imported.length + failed.length + duplicates.length,
+      }),
+      {
+        description,
+        duration: 10_000,
+      },
+    );
   } else if (failed.length) {
-    toast.error(failed.length === 1 ? "Couldn't import the file" : `Couldn't import ${failed.length} files`, {
-      description,
-      duration: 10_000,
-    });
+    toast.error(
+      failed.length === 1 ? t("import.failedOne") : t("import.failedMany", { count: failed.length }),
+      {
+        description,
+        duration: 10_000,
+      },
+    );
   } else if (duplicates.length) {
-    toast.info("Nothing new to import", { description });
+    toast.info(t("import.nothingNew"), { description });
   }
 }
 
@@ -48,10 +57,13 @@ export function useImport() {
   const importPaths = useCallback(
     async (paths: string[], categoryId: string | null) => {
       if (!paths.length) return;
-      const toastId = toast.loading(`Importing ${pluralize(paths.length, "file")}…`);
+      const toastId = toast.loading(t("import.starting", { count: paths.length }));
       const progress = new Channel<ImportProgress>();
       progress.onmessage = (p) => {
-        toast.loading(`Importing ${p.index + 1} of ${p.total}…`, { id: toastId, description: p.fileName });
+        toast.loading(t("import.progress", { current: p.index + 1, total: p.total }), {
+          id: toastId,
+          description: p.fileName,
+        });
       };
       try {
         const report = await commands.importFiles(paths, categoryId, progress);
@@ -62,7 +74,7 @@ export function useImport() {
           useSelection.getState().set(report.imported.map((d) => d.id));
         }
       } catch (error) {
-        toast.error("Import failed", { id: toastId, description: errorMessage(error) });
+        toast.error(t("import.failed"), { id: toastId, description: errorMessage(error) });
       }
     },
     [qc],
@@ -73,8 +85,8 @@ export function useImport() {
       const picked = await open({
         multiple: true,
         directory: false,
-        title: "Import PDFs",
-        filters: [{ name: "PDF documents", extensions: ["pdf", "PDF"] }],
+        title: t("import.dialogTitle"),
+        filters: [{ name: t("import.filterName"), extensions: ["pdf", "PDF"] }],
       });
       if (picked?.length) await importPaths(picked, categoryId);
     },

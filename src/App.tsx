@@ -11,8 +11,11 @@ import { LibraryView } from "@/features/library/library-view";
 import { useOsFileDrop } from "@/features/library/os-drop";
 import { SidebarResizer } from "@/features/library/sidebar-resizer";
 import { OrganizerDialog } from "@/features/organizer/organizer-dialog";
+import { ShortcutsDialog } from "@/features/shortcuts/shortcuts-dialog";
+import { useShortcutsHotkey } from "@/features/shortcuts/store";
 import { TabStrip } from "@/features/viewer/tab-strip";
-import { LIBRARY_TAB, useUi } from "@/stores/ui";
+import { t } from "@/lib/i18n";
+import { LIBRARY_TAB, tabId, tabPanelId, useUi } from "@/stores/ui";
 
 // pdf.js is large: load the viewer only when a document is first opened.
 const Viewer = lazy(() => import("@/features/viewer/viewer").then((m) => ({ default: m.Viewer })));
@@ -24,6 +27,7 @@ export default function App() {
   const { importPaths } = useImport();
   useOsFileDrop((paths, categoryId) => void importPaths(paths, categoryId));
   useExternalOpens();
+  useShortcutsHotkey();
 
   const inLibrary = activeTab === LIBRARY_TAB;
   return (
@@ -38,13 +42,24 @@ export default function App() {
           {hasOpenDocs && <TabStrip />}
           <div className="relative min-h-0 flex-1">
             {/* The library stays mounted (scroll position, selection) while a viewer is open. */}
-            <div className="h-full" hidden={!inLibrary} role="tabpanel" aria-label="Library">
+            <div
+              className="h-full"
+              hidden={!inLibrary}
+              {...(hasOpenDocs
+                ? { role: "tabpanel", id: tabPanelId(LIBRARY_TAB), "aria-labelledby": tabId(LIBRARY_TAB) }
+                : { role: "region", "aria-label": t("tabs.library") })}
+            >
               <ErrorBoundary label="library">
                 <LibraryView />
               </ErrorBoundary>
             </div>
             {!inLibrary && (
-              <div className="h-full" role="tabpanel">
+              <div
+                className="h-full"
+                role="tabpanel"
+                id={tabPanelId(activeTab)}
+                aria-labelledby={tabId(activeTab)}
+              >
                 <ErrorBoundary label="viewer" resetKey={activeTab}>
                   <Suspense fallback={<div className="h-full bg-canvas" />}>
                     <Viewer key={activeTab} docId={activeTab} />
@@ -57,6 +72,7 @@ export default function App() {
       </SidebarProvider>
       <OrganizerDialog />
       <ExternalDialogs />
+      <ShortcutsDialog />
     </LibraryDnd>
   );
 }

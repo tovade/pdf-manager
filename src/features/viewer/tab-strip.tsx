@@ -2,10 +2,11 @@ import { FileIcon, FileTextIcon, LibraryIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent } from "react";
 
 import { requestCloseTab } from "@/features/external/external";
+import { t } from "@/lib/i18n";
 import { useAllDocumentsById } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { isMac } from "@/stores/selection";
-import { LIBRARY_TAB, useUi } from "@/stores/ui";
+import { LIBRARY_TAB, tabId, tabPanelId, useUi } from "@/stores/ui";
 
 /** Tabs: Library + one per open document. ⌘/Ctrl+W closes, Ctrl+Tab cycles. */
 export function TabStrip() {
@@ -57,7 +58,7 @@ export function TabStrip() {
     <div
       ref={listRef}
       role="tablist"
-      aria-label="Open documents"
+      aria-label={t("tabs.label")}
       onKeyDown={onKeyDown}
       className="flex h-9 shrink-0 items-end gap-0.5 overflow-x-auto border-b bg-sidebar px-1.5 pt-1"
     >
@@ -66,7 +67,7 @@ export function TabStrip() {
         const active = id === activeTab;
         const doc = docs.get(id);
         const external = doc?.external ?? false;
-        const label = isLibrary ? "Library" : (doc?.displayName ?? "Document");
+        const label = isLibrary ? t("tabs.library") : (doc?.displayName ?? t("tabs.document"));
         // Opened (not imported) PDFs get a plain file icon and say so in the tooltip.
         const Icon = isLibrary ? LibraryIcon : external ? FileIcon : FileTextIcon;
         return (
@@ -83,9 +84,11 @@ export function TabStrip() {
               type="button"
               role="tab"
               data-tab={id}
+              id={tabId(id)}
               aria-selected={active}
+              aria-controls={active ? tabPanelId(id) : undefined}
               tabIndex={active ? 0 : -1}
-              title={external ? `${label} (not in library)` : label}
+              title={external ? t("tabs.notInLibrary", { name: label }) : label}
               onClick={() => setActiveTab(id)}
               onAuxClick={(e) => {
                 if (e.button === 1 && !isLibrary) closeDocument(id);
@@ -98,7 +101,7 @@ export function TabStrip() {
             {!isLibrary && (
               <button
                 type="button"
-                aria-label={`Close ${label}`}
+                aria-label={t("tabs.close", { name: label })}
                 tabIndex={-1}
                 onClick={() => closeDocument(id)}
                 className={cn(

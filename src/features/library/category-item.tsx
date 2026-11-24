@@ -33,6 +33,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import type { Category } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { categoryDndId, UNCATEGORIZED_DROP_ID, type DragData, type DropData } from "./dnd-types";
@@ -104,21 +105,21 @@ function CategoryMenuItems({
   return (
     <>
       <Item onSelect={() => actions.onImport(c)}>
-        <FilePlusIcon /> Import PDFs here…
+        <FilePlusIcon /> {t("categories.importHere")}
       </Item>
       <Item onSelect={() => actions.onEdit(c)}>
-        <PencilIcon /> Edit…
+        <PencilIcon /> {t("categories.edit")}
       </Item>
       <Separator />
       <Item disabled={index === 0} onSelect={() => actions.onMove(c, -1)}>
-        <ArrowUpIcon /> Move up
+        <ArrowUpIcon /> {t("categories.moveUp")}
       </Item>
       <Item disabled={index === total - 1} onSelect={() => actions.onMove(c, 1)}>
-        <ArrowDownIcon /> Move down
+        <ArrowDownIcon /> {t("categories.moveDown")}
       </Item>
       <Separator />
       <Item variant="destructive" onSelect={() => actions.onDelete(c)}>
-        <Trash2Icon /> Delete…
+        <Trash2Icon /> {t("common.deleteEllipsis")}
       </Item>
     </>
   );
@@ -167,8 +168,8 @@ export function CategoryItem({
             className={cn(highlight && dropClasses)}
             {...attributes}
             {...listeners}
-            aria-roledescription="category"
-            aria-label={`${c.name}, ${count} PDFs`}
+            aria-roledescription={t("categories.roleDescription")}
+            aria-label={t("categories.itemLabel", { name: c.name, count })}
           >
             <Icon style={c.color ? { color: c.color } : undefined} />
             <span>{c.name}</span>
@@ -183,7 +184,7 @@ export function CategoryItem({
       </SidebarMenuBadge>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <SidebarMenuAction showOnHover aria-label={`Actions for ${c.name}`}>
+          <SidebarMenuAction showOnHover aria-label={t("categories.actionsFor", { name: c.name })}>
             <MoreHorizontalIcon />
           </SidebarMenuAction>
         </DropdownMenuTrigger>

@@ -1,13 +1,14 @@
 import {
   FileDownIcon,
   FolderOpenIcon,
+  KeyboardIcon,
   LayoutGridIcon,
   ListIcon,
   PlusIcon,
   SearchIcon,
   SearchXIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 
 import { ThemeToggle } from "@/components/theme";
 import { Button } from "@/components/ui/button";
@@ -17,9 +18,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { pickAndOpenExternal } from "@/features/external/external";
+import { LabelWithShortcut } from "@/features/shortcuts/shortcut-keys";
+import { SHORTCUTS } from "@/features/shortcuts/shortcuts";
+import { openShortcuts } from "@/features/shortcuts/store";
+import { t } from "@/lib/i18n";
 import { useCategories } from "@/lib/queries";
 import { cn } from "@/lib/utils";
-import { useSelection } from "@/stores/selection";
+import { isMac, useSelection } from "@/stores/selection";
 import { useUi, type ViewMode } from "@/stores/ui";
 
 import { DocumentContextMenu } from "./document-context-menu";
@@ -35,9 +40,12 @@ import { useVisibleDocuments } from "./visible-documents";
 function useViewInfo() {
   const view = useUi((s) => s.view);
   const { data: categories } = useCategories();
-  if (view.kind === "all") return { title: "All PDFs", categoryId: null };
-  if (view.kind === "uncategorized") return { title: "Uncategorized", categoryId: null };
-  return { title: categories?.find((c) => c.id === view.id)?.name ?? "Category", categoryId: view.id };
+  if (view.kind === "all") return { title: t("library.allPdfs"), categoryId: null };
+  if (view.kind === "uncategorized") return { title: t("library.uncategorized"), categoryId: null };
+  return {
+    title: categories?.find((c) => c.id === view.id)?.name ?? t("library.category"),
+    categoryId: view.id,
+  };
 }
 
 function DropOverlay({ title }: { title: string }) {
@@ -47,9 +55,9 @@ function DropOverlay({ title }: { title: string }) {
   return (
     <div className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-drop backdrop-blur-[1px]">
       <div className="flex flex-col items-center gap-2 rounded-lg bg-background/90 px-6 py-4 text-center shadow">
-        <FileDownIcon className="size-7 text-primary" />
+        <FileDownIcon className="size-7 text-primary" aria-hidden />
         <p className="text-sm font-medium">
-          {pdfCount > 0 ? `Drop to import into ${title}` : "Only PDF files can be imported"}
+          {pdfCount > 0 ? t("library.dropToImport", { title }) : t("library.onlyPdfs")}
         </p>
       </div>
     </div>
@@ -61,7 +69,7 @@ function LibrarySkeleton() {
     <div
       className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4"
       aria-busy
-      aria-label="Loading"
+      aria-label={t("common.loading")}
     >
       {Array.from({ length: 12 }, (_, i) => (
         <div key={i} className="space-y-2 p-1.5">
@@ -84,6 +92,7 @@ export function LibraryView() {
   const { pickAndImport } = useImport();
   const importHere = () => void pickAndImport(categoryId);
   const searchRef = useRef<HTMLInputElement>(null);
+  const openHintId = useId();
   const selectedCount = useSelection((s) => s.selected.size);
   useLibraryShortcuts(order, searchRef);
 
@@ -96,11 +105,11 @@ export function LibraryView() {
   else if (!all?.length)
     body = (
       <EmptyState
-        title="Drop PDFs here to get started"
-        description="Drag files from your file manager into this window, or import them."
+        title={t("library.empty.title")}
+        description={t("library.empty.description")}
         action={
           <Button onClick={importHere}>
-            <PlusIcon /> Import PDFs
+            <PlusIcon /> {t("library.importPdfs")}
           </Button>
         }
       />
@@ -109,11 +118,11 @@ export function LibraryView() {
     body = (
       <EmptyState
         icon={SearchXIcon}
-        title="No matches"
-        description={`Nothing in ${title} matches “${search.trim()}”.`}
+        title={t("library.empty.noMatchesTitle")}
+        description={t("library.empty.noMatchesDescription", { title, search: search.trim() })}
         action={
           <Button variant="outline" onClick={() => setSearch("")}>
-            Clear search
+            {t("library.empty.clearSearch")}
           </Button>
         }
       />
@@ -121,11 +130,11 @@ export function LibraryView() {
   else if (!visible.length)
     body = (
       <EmptyState
-        title={`${title} is empty`}
-        description="Drop PDFs here, or drag them from another category onto this one in the sidebar."
+        title={t("library.empty.categoryTitle", { title })}
+        description={t("library.empty.categoryDescription")}
         action={
           <Button variant="outline" onClick={importHere}>
-            <PlusIcon /> Import PDFs
+            <PlusIcon /> {t("library.importPdfs")}
           </Button>
         }
       />
@@ -140,12 +149,17 @@ export function LibraryView() {
         <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
         {visible.length > 0 && (
           <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline" aria-live="polite">
-            {selectedCount > 0 ? `${selectedCount} of ${visible.length} selected` : visible.length}
+            {selectedCount > 0
+              ? t("library.selectedOf", { selected: selectedCount, total: visible.length })
+              : t("common.pdfs", { count: visible.length })}
           </span>
         )}
         <div className="ml-auto flex items-center gap-1.5">
           <div className="relative w-36 sm:w-56">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <SearchIcon
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
             <Input
               ref={searchRef}
               type="search"
@@ -154,8 +168,9 @@ export function LibraryView() {
               onKeyDown={(e) => {
                 if (e.key === "Escape") setSearch("");
               }}
-              placeholder="Search"
-              aria-label="Search PDFs by name"
+              placeholder={t("library.searchPlaceholder")}
+              aria-label={t("library.searchLabel")}
+              aria-keyshortcuts={isMac ? "Meta+F" : "Control+F"}
               className="h-8 pl-8"
             />
           </div>
@@ -165,32 +180,60 @@ export function LibraryView() {
             size="sm"
             value={viewMode}
             onValueChange={(v) => v && setViewMode(v as ViewMode)}
-            aria-label="View mode"
+            aria-label={t("library.viewMode")}
           >
-            <ToggleGroupItem value="grid" aria-label="Grid view">
+            <ToggleGroupItem value="grid" aria-label={t("library.gridView")}>
               <LayoutGridIcon />
             </ToggleGroupItem>
-            <ToggleGroupItem value="list" aria-label="List view">
+            <ToggleGroupItem value="list" aria-label={t("library.listView")}>
               <ListIcon />
             </ToggleGroupItem>
           </ToggleGroup>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button size="sm" variant="outline" onClick={() => void pickAndOpenExternal()} className="h-8">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void pickAndOpenExternal()}
+                className="h-8"
+                aria-label={t("library.openButton")}
+                aria-describedby={openHintId}
+              >
                 <FolderOpenIcon />
-                <span className="hidden md:inline">Open</span>
+                <span className="hidden md:inline">{t("library.openButton")}</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Open a PDF to view and edit without adding it to the library</TooltipContent>
+            <TooltipContent id={openHintId}>{t("library.openTooltip")}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button size="sm" onClick={importHere} className={cn("h-8")}>
+              <Button
+                size="sm"
+                onClick={importHere}
+                className={cn("h-8")}
+                aria-label={t("library.importTooltip", { title })}
+              >
                 <PlusIcon />
-                <span className="hidden md:inline">Import</span>
+                <span className="hidden md:inline">{t("library.importButton")}</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Import PDFs into {title}</TooltipContent>
+            <TooltipContent>{t("library.importTooltip", { title })}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("shortcuts.button")}
+                aria-keyshortcuts="Shift+? F1"
+                onClick={openShortcuts}
+              >
+                <KeyboardIcon />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <LabelWithShortcut label={t("shortcuts.button")} combo={SHORTCUTS.showShortcuts} />
+            </TooltipContent>
           </Tooltip>
           <ThemeToggle />
         </div>

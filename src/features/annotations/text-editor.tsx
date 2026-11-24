@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 
 import type { Annotation } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 import type { PageBox } from "./geometry";
 import { textDisplayRect } from "./shapes";
@@ -57,7 +58,7 @@ export function TextEditor({
     <textarea
       ref={ref}
       value={text}
-      aria-label="Text annotation"
+      aria-label={t("annotations.textEditor")}
       spellCheck
       onChange={(e) => setText(e.target.value)}
       onBlur={finish}

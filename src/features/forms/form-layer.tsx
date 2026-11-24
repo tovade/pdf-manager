@@ -7,6 +7,7 @@ import { useToolStore } from "@/features/annotations/store";
 import { canvasMeasure, ensureTextFont, LINE_HEIGHT, TEXT_PADDING } from "@/features/annotations/text-layout";
 import { CSS_PER_PT } from "@/features/viewer/layout";
 import type { PageInfo } from "@/features/viewer/pdf";
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { acceptsKeystroke } from "./acrobat";
@@ -137,7 +138,7 @@ function TextControl({ docId, field, widget, value, scale, style }: ControlProps
       setSession(crypto.randomUUID());
     },
     onBlur: () => setFocused(false),
-    title: field.scripts.unsupported ? "This field has scripts PDFShelf doesn't run." : undefined,
+    title: field.scripts.unsupported ? t("forms.unsupportedScripts") : undefined,
     className: cn(
       "absolute resize-none border-0 p-0",
       HINT,
@@ -265,8 +266,12 @@ function SignatureControl({ docId, field, widget, value, style }: ControlProps) 
     <>
       <button
         type="button"
-        aria-label={strokes.length ? `Change signature: ${field.name}` : `Sign: ${field.name}`}
-        title={strokes.length ? "Change signature" : "Sign here"}
+        aria-label={
+          strokes.length
+            ? t("forms.changeSignatureFor", { name: field.name })
+            : t("forms.signFor", { name: field.name })
+        }
+        title={strokes.length ? t("forms.changeSignature") : t("forms.signHere")}
         disabled={field.readOnly}
         className={cn("absolute cursor-pointer", HINT, !strokes.length && "bg-sky-500/10")}
         style={style}
@@ -290,8 +295,8 @@ function ResetControl({ docId, reset, style }: { docId: string; reset: ResetButt
   return (
     <button
       type="button"
-      aria-label="Reset form"
-      title="Reset form"
+      aria-label={t("forms.resetForm")}
+      title={t("forms.resetForm")}
       className={cn("absolute cursor-pointer", HINT)}
       style={style}
       onClick={() => {
@@ -347,7 +352,7 @@ export const FormLayer = memo(function FormLayer({ docId, pageIndex, info, zoom,
     <div
       className="pointer-events-none absolute inset-0"
       role="group"
-      aria-label={`Form fields on page ${String(pageIndex + 1)}`}
+      aria-label={t("forms.layer", { number: pageIndex + 1 })}
     >
       {placed.map(({ key, field, widget }) => {
         const d = widgetDisplayRect(widget);

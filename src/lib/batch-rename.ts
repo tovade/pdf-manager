@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { nameKey, validateDisplayName } from "./names";
 
 export interface BatchSource {
@@ -23,13 +24,16 @@ export interface BatchPreview {
   changed: boolean;
 }
 
-export const PATTERN_TOKENS = [
-  { token: "{name}", help: "current name" },
-  { token: "{n}", help: "counter" },
-  { token: "{n:3}", help: "counter, zero-padded" },
-  { token: "{date}", help: "date added (YYYY-MM-DD)" },
-  { token: "{pages}", help: "page count" },
-] as const;
+/** Tokens offered as buttons in the batch rename dialog. */
+export function patternTokens(): { token: string; help: string }[] {
+  return [
+    { token: "{name}", help: t("batchRename.tokens.name") },
+    { token: "{n}", help: t("batchRename.tokens.counter") },
+    { token: "{n:3}", help: t("batchRename.tokens.counterPadded") },
+    { token: "{date}", help: t("batchRename.tokens.date") },
+    { token: "{pages}", help: t("batchRename.tokens.pages") },
+  ];
+}
 
 function isoDate(ms: number): string {
   const d = new Date(ms);
@@ -86,8 +90,8 @@ export function previewBatch(
   return rows.map((r) => {
     if (r.error) return r;
     const key = nameKey(r.to);
-    if ((counts.get(key) ?? 0) > 1) return { ...r, error: "Duplicate name in this batch" };
-    if (taken.has(key)) return { ...r, error: "Another PDF already has this name" };
+    if ((counts.get(key) ?? 0) > 1) return { ...r, error: t("batchRename.duplicate") };
+    if (taken.has(key)) return { ...r, error: t("batchRename.taken") };
     return r;
   });
 }

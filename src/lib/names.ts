@@ -3,6 +3,8 @@
  * validation. The backend remains the authority (it re-validates on rename).
  */
 
+import { t } from "./i18n";
+
 export const INVALID_CHARS = ["<", ">", ":", '"', "/", "\\", "|", "?", "*"] as const;
 export const MAX_NAME_BYTES = 200;
 
@@ -26,16 +28,15 @@ function stripPdfExt(name: string): string {
 
 export function validateDisplayName(input: string): NameCheck {
   const name = stripPdfExt(input.trim()).trim().normalize("NFC");
-  if (!name) return { ok: false, error: "Name can't be empty" };
-  if (name === "." || name === "..") return { ok: false, error: "That name isn't allowed" };
+  if (!name) return { ok: false, error: t("names.empty") };
+  if (name === "." || name === "..") return { ok: false, error: t("names.notAllowed") };
   const bad = INVALID_CHARS.filter((c) => name.includes(c));
-  if (bad.length) return { ok: false, error: `Name can't contain ${bad.join(" ")}` };
-  if (CONTROL.test(name)) return { ok: false, error: "Name can't contain control characters" };
-  if (name.endsWith(".")) return { ok: false, error: "Name can't end with a period" };
+  if (bad.length) return { ok: false, error: t("names.invalidChars", { chars: bad.join(" ") }) };
+  if (CONTROL.test(name)) return { ok: false, error: t("names.controlChars") };
+  if (name.endsWith(".")) return { ok: false, error: t("names.endsWithPeriod") };
   const stem = (name.split(".")[0] ?? "").trimEnd();
-  if (RESERVED.has(stem.toUpperCase()))
-    return { ok: false, error: `"${stem}" is a reserved name on Windows` };
-  if (new TextEncoder().encode(name).length > MAX_NAME_BYTES) return { ok: false, error: "Name is too long" };
+  if (RESERVED.has(stem.toUpperCase())) return { ok: false, error: t("names.reserved", { name: stem }) };
+  if (new TextEncoder().encode(name).length > MAX_NAME_BYTES) return { ok: false, error: t("names.tooLong") };
   return { ok: true, name };
 }
 
@@ -46,5 +47,5 @@ export function nameKey(displayName: string): string {
 
 /** Message used for name conflicts (same wording as the backend). */
 export function conflictMessage(name: string): string {
-  return `A PDF named "${name}" already exists`;
+  return t("names.conflict", { name });
 }

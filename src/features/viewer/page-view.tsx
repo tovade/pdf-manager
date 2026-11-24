@@ -1,6 +1,7 @@
 import { AnnotationMode, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { CSS_PER_PT, outputScale } from "./layout";
@@ -94,14 +95,14 @@ export const PageView = memo(function PageView({
     <div
       ref={hostRef}
       data-page-index={index}
-      role="img"
-      aria-label={`Page ${index + 1}`}
+      role="group"
+      aria-label={t("viewer.page", { number: index + 1 })}
       className={cn("relative mx-auto overflow-hidden bg-white shadow-md ring-1 ring-black/5")}
       style={{ width: cssW, height: cssH }}
     >
       {error && (
         <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-500">
-          This page couldn’t be rendered.
+          {t("viewer.pageRenderFailed")}
         </div>
       )}
       {children}

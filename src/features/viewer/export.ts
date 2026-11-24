@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { saveNow } from "@/features/annotations/autosave";
 import { saveFormsNow } from "@/features/forms/autosave";
 import { commands, errorMessage, type Document } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { invalidateLibrary } from "@/lib/queries";
 import { queryClient } from "@/lib/query-client";
 import { useUi } from "@/stores/ui";
@@ -44,18 +45,18 @@ const fillableForms = () => useExportPrefs.getState().fillableForms;
 export async function exportCopy(doc: Document): Promise<boolean> {
   await Promise.all([saveNow(doc.id), saveFormsNow(doc.id)]);
   const dest = await save({
-    title: "Export PDF with annotations",
-    defaultPath: `${doc.displayName} (annotated).pdf`,
-    filters: [{ name: "PDF document", extensions: ["pdf"] }],
+    title: t("export.dialogTitle"),
+    defaultPath: `${t("export.fileName", { name: doc.displayName })}.pdf`,
+    filters: [{ name: t("export.filterName"), extensions: ["pdf"] }],
   });
   if (!dest) return false;
-  const id = toast.loading("Exporting…");
+  const id = toast.loading(t("export.exporting"));
   try {
     const result = await commands.exportDocument(doc.id, { kind: "copy", dest }, fillableForms());
-    toast.success("Exported", { id, description: result.path });
+    toast.success(t("export.exported"), { id, description: result.path });
     return true;
   } catch (error) {
-    toast.error("Export failed", { id, description: errorMessage(error) });
+    toast.error(t("export.failed"), { id, description: errorMessage(error) });
     return false;
   }
 }
@@ -63,20 +64,20 @@ export async function exportCopy(doc: Document): Promise<boolean> {
 /** Adds an exported copy to the library next to the original ("Name (annotated)"). */
 export async function saveAsNewVersion(doc: Document): Promise<void> {
   await Promise.all([saveNow(doc.id), saveFormsNow(doc.id)]);
-  const id = toast.loading("Saving new version…");
+  const id = toast.loading(t("export.savingVersion"));
   try {
     const result = await commands.exportDocument(doc.id, { kind: "newVersion" }, fillableForms());
     await invalidateLibrary(queryClient);
     const created = result.document;
-    if (!created) throw new Error("No document was created.");
+    if (!created) throw new Error(t("export.noDocument"));
     toast[result.alreadyExisted ? "info" : "success"](
-      result.alreadyExisted ? "This version is already in your library" : `Saved “${created.displayName}”`,
+      result.alreadyExisted ? t("export.versionExists") : t("export.saved", { name: created.displayName }),
       {
         id,
-        action: { label: "Open", onClick: () => useUi.getState().openDocument(created.id) },
+        action: { label: t("common.open"), onClick: () => useUi.getState().openDocument(created.id) },
       },
     );
   } catch (error) {
-    toast.error("Couldn't save a new version", { id, description: errorMessage(error) });
+    toast.error(t("export.versionFailed"), { id, description: errorMessage(error) });
   }
 }

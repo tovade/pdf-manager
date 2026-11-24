@@ -1,18 +1,19 @@
 import { toast } from "sonner";
 
 import { commands, errorMessage } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import { isMac } from "@/stores/selection";
 
 export const revealLabel = isMac
-  ? "Show in Finder"
+  ? t("library.menu.revealMac")
   : navigator.userAgent.includes("Windows")
-    ? "Show in File Explorer"
-    : "Show in file manager";
+    ? t("library.menu.revealWindows")
+    : t("library.menu.revealOther");
 
 export async function revealDocument(id: string): Promise<void> {
   try {
     await commands.revealDocument(id);
   } catch (error) {
-    toast.error("Couldn't show the file", { description: errorMessage(error) });
+    toast.error(t("library.revealFailed"), { description: errorMessage(error) });
   }
 }

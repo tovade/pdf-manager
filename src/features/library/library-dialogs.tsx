@@ -26,8 +26,8 @@ import { Label } from "@/components/ui/label";
 import { cancelSaves } from "@/features/annotations/autosave";
 import { useAnnotationStore } from "@/features/annotations/store";
 import { errorMessage } from "@/lib/api";
-import { PATTERN_TOKENS, previewBatch } from "@/lib/batch-rename";
-import { pluralize } from "@/lib/format";
+import { patternTokens, previewBatch } from "@/lib/batch-rename";
+import { t } from "@/lib/i18n";
 import { useBatchRename, useDeleteDocuments, useDocuments } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLibraryActions } from "@/stores/library-actions";
@@ -52,7 +52,9 @@ function DeleteDialog({ ids }: { ids: string[] }) {
         useAnnotationStore.getState().forget(ids);
         useSelection.getState().clear();
         toast.success(
-          names.length === 1 ? `Deleted “${names[0] ?? ""}”` : `Deleted ${pluralize(names.length, "PDF")}`,
+          names.length === 1
+            ? t("documents.deletedOne", { name: names[0] ?? "" })
+            : t("documents.deletedMany", { count: names.length }),
         );
       },
     });
@@ -63,12 +65,12 @@ function DeleteDialog({ ids }: { ids: string[] }) {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {names.length === 1 ? `Delete “${names[0] ?? ""}”?` : `Delete ${pluralize(names.length, "PDF")}?`}
+            {names.length === 1
+              ? t("documents.deleteTitleOne", { name: names[0] ?? "" })
+              : t("documents.deleteTitleMany", { count: names.length })}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            This removes the library’s copy of {names.length === 1 ? "the file" : "these files"} and{" "}
-            {names.length === 1 ? "its" : "their"} annotations. This can’t be undone. Files you imported from
-            elsewhere on your computer are not affected.
+            {names.length === 1 ? t("documents.deleteDescriptionOne") : t("documents.deleteDescriptionMany")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {names.length > 1 && (
@@ -78,13 +80,15 @@ function DeleteDialog({ ids }: { ids: string[] }) {
                 {n}
               </li>
             ))}
-            {names.length > 50 && <li className="text-muted-foreground">…and {names.length - 50} more</li>}
+            {names.length > 50 && (
+              <li className="text-muted-foreground">{t("common.andMore", { count: names.length - 50 })}</li>
+            )}
           </ul>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={confirm}>
-            Delete
+            {t("common.delete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -127,7 +131,7 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
     try {
       await batch.mutateAsync(rows.map((r) => ({ id: r.id, name: r.to })));
       close();
-      toast.success(`Renamed ${pluralize(changed, "PDF")}`);
+      toast.success(t("batchRename.renamed", { count: changed }));
     } catch (err) {
       setServerError(errorMessage(err));
     }
@@ -139,8 +143,8 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Rename {pluralize(items.length, "PDF")}</DialogTitle>
-          <DialogDescription>Build new names from a pattern. Changes are previewed below.</DialogDescription>
+          <DialogTitle>{t("batchRename.title", { count: items.length })}</DialogTitle>
+          <DialogDescription>{t("batchRename.description")}</DialogDescription>
         </DialogHeader>
 
         <form
@@ -151,7 +155,7 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
           }}
         >
           <div className="grid gap-1.5">
-            <Label htmlFor={patternId}>Pattern</Label>
+            <Label htmlFor={patternId}>{t("batchRename.pattern")}</Label>
             <Input
               id={patternId}
               value={pattern}
@@ -164,7 +168,7 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
             />
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor={startId}>Start at</Label>
+            <Label htmlFor={startId}>{t("batchRename.startAt")}</Label>
             <Input
               id={startId}
               type="number"
@@ -174,26 +178,27 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
             />
           </div>
           <div className="flex flex-wrap gap-1.5 sm:col-span-2">
-            {PATTERN_TOKENS.map((t) => (
+            {patternTokens().map((tok) => (
               <Button
-                key={t.token}
+                key={tok.token}
                 type="button"
                 variant="outline"
                 size="xs"
-                onClick={() => insertToken(t.token)}
-                title={t.help}
+                onClick={() => insertToken(tok.token)}
+                title={tok.help}
+                aria-label={`${tok.token}: ${tok.help}`}
                 className="font-mono"
               >
-                {t.token}
+                {tok.token}
               </Button>
             ))}
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor={findId}>Find in name (optional)</Label>
+            <Label htmlFor={findId}>{t("batchRename.find")}</Label>
             <Input id={findId} value={find} onChange={(e) => setFind(e.target.value)} spellCheck={false} />
           </div>
           <div className="grid gap-1.5 sm:col-span-1">
-            <Label htmlFor={replaceId}>Replace with</Label>
+            <Label htmlFor={replaceId}>{t("batchRename.replace")}</Label>
             <Input
               id={replaceId}
               value={replace}
@@ -208,7 +213,7 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
         <div
           className="min-h-0 flex-1 overflow-y-auto rounded-md border"
           role="table"
-          aria-label="Rename preview"
+          aria-label={t("batchRename.preview")}
         >
           {rows.map((r) => (
             <div
@@ -229,7 +234,7 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
                 </span>
                 {r.error && (
                   <span className="flex items-center gap-1 text-xs text-destructive">
-                    <TriangleAlertIcon className="size-3" /> {r.error}
+                    <TriangleAlertIcon className="size-3" aria-hidden /> {r.error}
                   </span>
                 )}
               </span>
@@ -243,16 +248,16 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
           </p>
         )}
         <DialogFooter className="items-center">
-          <p className="mr-auto text-xs text-muted-foreground">
+          <p className="mr-auto text-xs text-muted-foreground" role="status">
             {errors
-              ? `${pluralize(errors, "name")} need${errors === 1 ? "s" : ""} fixing`
-              : `${pluralize(changed, "PDF")} will be renamed`}
+              ? t("batchRename.needsFixing", { count: errors })
+              : t("batchRename.willRename", { count: changed })}
           </p>
           <Button variant="ghost" onClick={close}>
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button disabled={errors > 0 || changed === 0 || batch.isPending} onClick={() => void apply()}>
-            Rename
+            {t("common.rename")}
           </Button>
         </DialogFooter>
       </DialogContent>

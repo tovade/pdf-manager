@@ -4,7 +4,8 @@ import { memo, useEffect, useRef } from "react";
 
 import { useElementSize } from "@/hooks/use-element-size";
 import type { Document } from "@/lib/api";
-import { formatBytes, pluralize } from "@/lib/format";
+import { formatBytes } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { InlineRename } from "./inline-rename";
@@ -55,7 +56,7 @@ const DocumentCard = memo(function DocumentCard({
         <Thumbnail doc={doc} width={thumbWidth} className="size-full" />
         {doc.missing && (
           <span className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded bg-destructive px-1.5 py-0.5 text-[11px] font-medium text-white">
-            <TriangleAlertIcon className="size-3" /> File missing
+            <TriangleAlertIcon className="size-3" aria-hidden /> {t("library.fileMissing")}
           </span>
         )}
       </div>
@@ -74,7 +75,7 @@ const DocumentCard = memo(function DocumentCard({
           </p>
         )}
         <p className="truncate text-[11px] text-muted-foreground">
-          {pluralize(doc.pageCount, "page")} · {formatBytes(doc.sizeBytes)}
+          {t("common.pages", { count: doc.pageCount })} · {formatBytes(doc.sizeBytes)}
         </p>
       </div>
     </div>
@@ -105,7 +106,7 @@ export function DocumentGrid({ docs, order }: { docs: Document[]; order: readonl
       ref={scrollRef}
       role="listbox"
       aria-multiselectable
-      aria-label="PDFs"
+      aria-label={t("library.pdfsLabel")}
       className="h-full overflow-y-auto"
       onPointerDown={clearSelectionOnBackground}
       onKeyDown={listKeyHandler({
