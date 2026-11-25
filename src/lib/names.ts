@@ -3,6 +3,8 @@
  * validation. The backend remains the authority (it re-validates on rename).
  */
 
+import type { DocumentFormat } from "./api";
+import { LIBRARY_EXTENSIONS } from "./document-format";
 import { t } from "./i18n";
 
 export const INVALID_CHARS = ["<", ">", ":", '"', "/", "\\", "|", "?", "*"] as const;
@@ -22,12 +24,15 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 export type NameCheck = { ok: true; name: string } | { ok: false; error: string };
 
-function stripPdfExt(name: string): string {
-  return name.toLowerCase().endsWith(".pdf") ? name.slice(0, -4) : name;
+/** Strips a trailing `.pdf`/`.docx`/… (any case) that users often type out of habit. */
+function stripKnownExt(name: string): string {
+  const lower = name.toLowerCase();
+  const ext = LIBRARY_EXTENSIONS.find((e) => lower.endsWith(`.${e}`));
+  return ext ? name.slice(0, -(ext.length + 1)) : name;
 }
 
 export function validateDisplayName(input: string): NameCheck {
-  const name = stripPdfExt(input.trim()).trim().normalize("NFC");
+  const name = stripKnownExt(input.trim()).trim().normalize("NFC");
   if (!name) return { ok: false, error: t("names.empty") };
   if (name === "." || name === "..") return { ok: false, error: t("names.notAllowed") };
   const bad = INVALID_CHARS.filter((c) => name.includes(c));
@@ -40,9 +45,12 @@ export function validateDisplayName(input: string): NameCheck {
   return { ok: true, name };
 }
 
-/** Case-insensitive uniqueness key (matches `documents.name_key`). */
-export function nameKey(displayName: string): string {
-  return `${displayName}.pdf`.normalize("NFC").toLowerCase();
+/**
+ * Case-insensitive uniqueness key (matches `documents.name_key`). It includes the extension,
+ * so a PDF and a Word file may share a display name.
+ */
+export function nameKey(displayName: string, format: DocumentFormat = "pdf"): string {
+  return `${displayName}.${format}`.normalize("NFC").toLowerCase();
 }
 
 /** Message used for name conflicts (same wording as the backend). */

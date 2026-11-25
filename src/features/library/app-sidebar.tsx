@@ -190,7 +190,7 @@ export function AppSidebar() {
       <SidebarFooter className="flex-row items-center justify-between py-2 pr-2 pl-4 text-xs text-muted-foreground">
         <span>
           {t("library.footer", {
-            pdfs: t("common.pdfs", { count: counts.all }),
+            pdfs: t("common.documents", { count: counts.all }),
             size: formatBytes(counts.bytes),
           })}
         </span>

@@ -41,7 +41,15 @@ describe("previewBatch", () => {
 
   it("flags conflicts with documents outside the batch", () => {
     const rows = previewBatch(items, [{ displayName: "doc 2" }], { pattern: "Doc {n}", start: 1 });
-    expect(rows.map((r) => r.error)).toEqual([null, "Another PDF already has this name", null]);
+    expect(rows.map((r) => r.error)).toEqual([null, "Another document already has this name", null]);
+  });
+
+  it("only flags conflicts within the same format", () => {
+    const rows = previewBatch(items, [{ displayName: "doc 2", format: "docx" }], {
+      pattern: "Doc {n}",
+      start: 1,
+    });
+    expect(rows.map((r) => r.error)).toEqual([null, null, null]);
   });
 
   it("flags invalid names and allows swaps within the batch", () => {

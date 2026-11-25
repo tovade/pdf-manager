@@ -27,12 +27,12 @@ export function InlineRename({ doc, className }: { doc: Document; className?: st
   }, []);
 
   const takenKeys = useMemo(
-    () => new Set((docs ?? []).filter((d) => d.id !== doc.id).map((d) => nameKey(d.displayName))),
+    () => new Set((docs ?? []).filter((d) => d.id !== doc.id).map((d) => nameKey(d.displayName, d.format))),
     [docs, doc.id],
   );
   const check = validateDisplayName(value);
   const clientError = check.ok
-    ? takenKeys.has(nameKey(check.name))
+    ? takenKeys.has(nameKey(check.name, doc.format))
       ? conflictMessage(check.name)
       : null
     : check.error;

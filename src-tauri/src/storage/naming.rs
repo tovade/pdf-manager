@@ -1,15 +1,16 @@
-//! Display-name rules. A document's file on disk is always `<display name>.pdf`, so a display
+//! Display-name rules. A document's file on disk is always `<display name>.<extension>`, so a display
 //! name must be a valid file name on Windows, macOS and Linux. `src/lib/names.ts` mirrors
 //! these rules for instant inline validation; this module stays the authority.
 
 use unicode_normalization::UnicodeNormalization;
 
+use super::format::DocumentFormat;
 use crate::error::{AppError, AppResult};
 
 /// Characters that are invalid in file names on at least one supported OS.
 pub const INVALID_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 
-/// Max UTF-8 bytes of the display name (leaves room for ".pdf" and " (999)" under the
+/// Max UTF-8 bytes of the display name (leaves room for ".pptx" and " (999)" under the
 /// common 255-byte file-name limit).
 pub const MAX_NAME_BYTES: usize = 200;
 
@@ -18,23 +19,28 @@ const RESERVED: &[&str] = &[
     "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-/// Strips a trailing `.pdf` (any case) that users often type out of habit.
-fn strip_pdf_ext(name: &str) -> &str {
-    let lower_ends = name.len() >= 4
-        && name.is_char_boundary(name.len() - 4)
-        && name[name.len() - 4..].eq_ignore_ascii_case(".pdf");
-    if lower_ends {
-        &name[..name.len() - 4]
-    } else {
-        name
+/// Strips a trailing supported extension (`.pdf`, `.docx`, …, any case) that users often
+/// type out of habit.
+fn strip_known_ext(name: &str) -> &str {
+    for format in DocumentFormat::ALL {
+        let ext = format.extension();
+        let cut = name.len().saturating_sub(ext.len() + 1);
+        if name.len() > ext.len()
+            && name.is_char_boundary(cut)
+            && name[cut..].starts_with('.')
+            && name[cut + 1..].eq_ignore_ascii_case(ext)
+        {
+            return &name[..cut];
+        }
     }
+    name
 }
 
 /// Validates a user-entered display name and returns its normalized form (trimmed, NFC,
-/// without a `.pdf` suffix). Never silently changes characters: invalid input is an error
+/// without a `.pdf`/`.docx`/… suffix). Never silently changes characters: invalid input is an error
 /// with a human-readable message.
 pub fn validate_display_name(input: &str) -> AppResult<String> {
-    let name: String = strip_pdf_ext(input.trim()).trim().nfc().collect();
+    let name: String = strip_known_ext(input.trim()).trim().nfc().collect();
     if name.is_empty() {
         return Err(AppError::InvalidName("Name can't be empty".into()));
     }
@@ -76,7 +82,7 @@ pub fn validate_display_name(input: &str) -> AppResult<String> {
 /// Turns an arbitrary file stem (e.g. from an imported file) into a valid display name by
 /// replacing invalid characters, rather than rejecting it.
 pub fn sanitize_display_name(input: &str) -> String {
-    let replaced: String = strip_pdf_ext(input.trim())
+    let replaced: String = strip_known_ext(input.trim())
         .nfc()
         .map(|c| {
             if INVALID_CHARS.contains(&c) || c.is_control() {
@@ -108,13 +114,14 @@ pub fn sanitize_display_name(input: &str) -> String {
     name
 }
 
-pub fn file_name_for(display_name: &str) -> String {
-    format!("{display_name}.pdf")
+pub fn file_name_for(display_name: &str, format: DocumentFormat) -> String {
+    format!("{display_name}.{}", format.extension())
 }
 
-/// Case-insensitive key used for uniqueness (`documents.name_key`).
-pub fn name_key(display_name: &str) -> String {
-    file_name_for(display_name)
+/// Case-insensitive key used for uniqueness (`documents.name_key`). It includes the
+/// extension, so "Report.pdf" and "Report.docx" can sit side by side.
+pub fn name_key(display_name: &str, format: DocumentFormat) -> String {
+    file_name_for(display_name, format)
         .nfc()
         .collect::<String>()
         .to_lowercase()
@@ -150,6 +157,8 @@ mod tests {
             "Report 2024"
         );
         assert_eq!(validate_display_name("Invoice.PDF").unwrap(), "Invoice");
+        assert_eq!(validate_display_name("Deck.pptx").unwrap(), "Deck");
+        assert_eq!(validate_display_name("v1.docx.bak").unwrap(), "v1.docx.bak");
         assert_eq!(validate_display_name("v1.2 notes").unwrap(), "v1.2 notes");
         // NFD "é" (e + combining acute) becomes NFC.
         assert_eq!(
@@ -232,9 +241,11 @@ mod tests {
 
     #[test]
     fn name_key_is_case_insensitive() {
-        assert_eq!(name_key("Report"), name_key("REPORT"));
-        assert_eq!(name_key("Ünïcode"), name_key("üNÏCODE"));
-        assert_eq!(name_key("x"), "x.pdf");
+        let pdf = DocumentFormat::Pdf;
+        assert_eq!(name_key("Report", pdf), name_key("REPORT", pdf));
+        assert_eq!(name_key("Ünïcode", pdf), name_key("üNÏCODE", pdf));
+        assert_eq!(name_key("x", pdf), "x.pdf");
+        assert_eq!(name_key("X", DocumentFormat::Docx), "x.docx");
     }
 
     #[test]

@@ -10,6 +10,7 @@ const doc = (id: string, displayName: string, categoryId: string | null): Docume
   fileName: `${displayName}.pdf`,
   hash: id,
   pageCount: 1,
+  format: "pdf",
   categoryId,
   sizeBytes: 1,
   parentDocumentId: null,

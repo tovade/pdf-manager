@@ -54,7 +54,7 @@ export async function backUpLibrary(): Promise<void> {
       progressChannel(id, (current, total) => t("backup.backingUpProgress", { current, total })),
     );
     const summary = t("backup.summary", {
-      pdfs: t("common.pdfs", { count: report.documents }),
+      pdfs: t("common.documents", { count: report.documents }),
       categories: t("backup.categories", { count: report.categories }),
       size: formatBytes(report.sizeBytes),
     });

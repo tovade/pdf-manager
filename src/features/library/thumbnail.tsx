@@ -1,7 +1,13 @@
-import { FileTextIcon, FileWarningIcon } from "lucide-react";
+import {
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  FileWarningIcon,
+  PresentationIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { useState } from "react";
 
-import type { Document } from "@/lib/api";
+import type { Document, DocumentFormat } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 import { thumbnailUrl } from "./thumbnail-url";
@@ -14,10 +20,41 @@ interface ThumbnailProps {
   className?: string;
 }
 
+const FORMAT_ICONS: Record<DocumentFormat, LucideIcon> = {
+  pdf: FileTextIcon,
+  docx: FileTextIcon,
+  pptx: PresentationIcon,
+  xlsx: FileSpreadsheetIcon,
+};
+
+/** Accent of each Office format's badge (the colors their apps are known by). */
+const FORMAT_BADGE: Record<Exclude<DocumentFormat, "pdf">, string> = {
+  docx: "bg-blue-600",
+  pptx: "bg-orange-600",
+  xlsx: "bg-green-700",
+};
+
+/** Small "DOCX"/"PPTX"/"XLSX" tag, so Office documents stand out from PDFs. */
+export function FormatBadge({ format, className }: { format: DocumentFormat; className?: string }) {
+  if (format === "pdf") return null;
+  return (
+    <span
+      className={cn(
+        "rounded-sm px-1 py-px text-[10px] leading-none font-semibold tracking-wide text-white uppercase",
+        FORMAT_BADGE[format],
+        className,
+      )}
+    >
+      {format}
+    </span>
+  );
+}
+
 function ThumbnailImage({ doc, width, page = 0, className }: ThumbnailProps) {
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+  // Office documents only have a preview when their app embedded one when saving.
   if (doc.missing || state === "failed") {
-    const Icon = doc.missing ? FileWarningIcon : FileTextIcon;
+    const Icon = doc.missing ? FileWarningIcon : FORMAT_ICONS[doc.format];
     return (
       <div
         className={cn("flex items-center justify-center bg-muted text-muted-foreground", className)}

@@ -7,6 +7,7 @@ use specta::Type;
 use super::now_ms;
 use crate::error::{AppError, AppResult};
 use crate::paths::Paths;
+use crate::storage::format::DocumentFormat;
 
 /// A row of the `documents` table.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +50,8 @@ pub struct Document {
     pub missing: bool,
     /// Opened from outside the library: not in the collection until saved to it.
     pub external: bool,
+    /// Only PDFs open in the viewer; other formats open in the system's default app.
+    pub format: DocumentFormat,
 }
 
 impl DocumentRow {
@@ -65,6 +68,10 @@ impl DocumentRow {
         self.external_hash.as_deref().unwrap_or(&self.hash)
     }
 
+    pub fn format(&self) -> DocumentFormat {
+        DocumentFormat::from_file_name(&self.file_name)
+    }
+
     pub fn is_external(&self) -> bool {
         self.external_path.is_some()
     }
@@ -75,6 +82,7 @@ impl DocumentRow {
             missing: !file.is_file(),
             path: file.to_string_lossy().into_owned(),
             external: self.is_external(),
+            format: self.format(),
             hash: self.content_hash().to_string(),
             id: self.id,
             display_name: self.display_name,
@@ -226,7 +234,7 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
 }
 
 /// Sentinel `name_key`/`hash` values for an external document (they can never match a real
-/// name key, which ends in ".pdf", or a BLAKE3 hex digest).
+/// name key, which starts with a printable character, or a BLAKE3 hex digest).
 pub fn external_sentinels(id: &str) -> (String, String) {
     (format!("\u{1}ext:{id}"), format!("ext:{id}"))
 }

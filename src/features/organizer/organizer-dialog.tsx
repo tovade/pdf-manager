@@ -40,6 +40,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { thumbnailUrl } from "@/features/library/thumbnail-url";
 import type { Document } from "@/lib/api";
 import { toolbarKeyDown } from "@/lib/a11y";
+import { isPdf } from "@/lib/document-format";
 import { t } from "@/lib/i18n";
 import { useDocuments } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -184,7 +185,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
   const qc = useQueryClient();
   const { data: allDocs } = useDocuments();
   const byId = useMemo(() => new Map((allDocs ?? []).map((d) => [d.id, d])), [allDocs]);
-  const initial = useMemo(() => docIds.flatMap((id) => byId.get(id) ?? []), [docIds, byId]);
+  const initial = useMemo(() => docIds.flatMap((id) => byId.get(id) ?? []).filter(isPdf), [docIds, byId]);
 
   const [pages, setPages] = useState<OrganizerPage[]>(() => pagesOf(initial));
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -275,7 +276,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
     if (ok) close();
   };
 
-  const addable = (allDocs ?? []).filter((d) => !d.missing);
+  const addable = (allDocs ?? []).filter((d) => !d.missing && isPdf(d));
   const title = merging ? t("organizer.mergeTitle") : t("organizer.organizeTitle");
 
   return (

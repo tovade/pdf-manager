@@ -28,6 +28,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import type { Document } from "@/lib/api";
+import { formatLabel, isPdf } from "@/lib/document-format";
 import { t } from "@/lib/i18n";
 import { useCategories, useDocuments, useMoveDocuments } from "@/lib/queries";
 import { renameSelection, useLibraryActions } from "@/stores/library-actions";
@@ -116,6 +117,9 @@ export function DocumentContextMenu({
 
   const ids = targets.map((d) => d.id);
   const single = targets.length === 1 ? targets[0] : undefined;
+  // Organizing, merging, OCR and export work on PDFs only.
+  const allPdfs = targets.every(isPdf);
+  const singlePdf = single && isPdf(single) ? single : undefined;
 
   return (
     <ContextMenu>
@@ -142,7 +146,11 @@ export function DocumentContextMenu({
           <>
             <ContextMenuItem onSelect={() => openDocuments(targets)}>
               <ExternalLinkIcon />{" "}
-              {single ? t("library.menu.open") : t("library.menu.openMany", { count: targets.length })}
+              {single
+                ? isPdf(single)
+                  ? t("library.menu.open")
+                  : t("library.menu.openIn", { app: formatLabel(single.format) })
+                : t("library.menu.openMany", { count: targets.length })}
               <ContextMenuShortcut>{formatCombo(SHORTCUTS.open, isMac)}</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuSeparator />
@@ -152,22 +160,23 @@ export function DocumentContextMenu({
               <ContextMenuShortcut>{formatCombo(SHORTCUTS.rename, isMac)}</ContextMenuShortcut>
             </ContextMenuItem>
             <MoveToSubmenu docs={targets} />
-            {single ? (
-              <ContextMenuItem disabled={single.missing} onSelect={() => openOrganizer([single.id])}>
+            {singlePdf && (
+              <ContextMenuItem disabled={singlePdf.missing} onSelect={() => openOrganizer([singlePdf.id])}>
                 <LayoutGridIcon /> {t("library.menu.organize")}
               </ContextMenuItem>
-            ) : (
+            )}
+            {!single && allPdfs && (
               <ContextMenuItem disabled={targets.some((d) => d.missing)} onSelect={() => openOrganizer(ids)}>
                 <MergeIcon /> {t("library.menu.merge", { count: targets.length })}
               </ContextMenuItem>
             )}
-            {single && (
-              <ContextMenuItem disabled={single.missing} onSelect={() => void makeSearchable(single)}>
+            {singlePdf && (
+              <ContextMenuItem disabled={singlePdf.missing} onSelect={() => void makeSearchable(singlePdf)}>
                 <ScanTextIcon /> {t("library.menu.makeSearchable")}
               </ContextMenuItem>
             )}
-            {single && (
-              <ContextMenuItem disabled={single.missing} onSelect={() => void exportCopy(single)}>
+            {singlePdf && (
+              <ContextMenuItem disabled={singlePdf.missing} onSelect={() => void exportCopy(singlePdf)}>
                 <FileDownIcon /> {t("library.menu.exportAnnotated")}
               </ContextMenuItem>
             )}

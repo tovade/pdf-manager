@@ -1,9 +1,11 @@
-//! Whole-library backups: one zip file holding every PDF, the categories and the annotations.
+//! Whole-library backups: one zip file holding every document, the categories and the
+//! annotations.
 //!
 //! Layout of a `.pdfshelf-backup` file:
 //! - `manifest.json`: format version, app version, counts;
 //! - `data.json`: categories, document metadata, raw annotation rows and form values;
-//! - `files/<document id>.pdf`: the PDFs, stored uncompressed (they're already compressed).
+//! - `files/<document id>.<extension>`: the documents, stored uncompressed (PDFs and Office
+//!   files are already compressed).
 //!
 //! Restoring **merges** into the current library and never removes or overwrites anything:
 //! PDFs already in the library (same content hash) are skipped, categories are matched by id
@@ -30,6 +32,7 @@ use crate::db::{new_id, now_ms};
 use crate::error::{AppError, AppResult};
 use crate::paths::Paths;
 use crate::pdf::worker::PdfProbe;
+use crate::storage::format::DocumentFormat;
 use crate::storage::{self, ImportOutcome};
 
 /// Bump when the layout changes in a way older versions can't read.
@@ -39,8 +42,8 @@ const APP: &str = "PDFShelf";
 const MANIFEST: &str = "manifest.json";
 const DATA: &str = "data.json";
 
-fn file_entry(document_id: &str) -> String {
-    format!("files/{document_id}.pdf")
+fn file_entry(document_id: &str, format: DocumentFormat) -> String {
+    format!("files/{document_id}.{}", format.extension())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -69,6 +72,9 @@ struct BackupDocument {
     parent_document_id: Option<String>,
     created_at: i64,
     updated_at: i64,
+    /// Added with Office documents; older backups only hold PDFs.
+    #[serde(default)]
+    format: DocumentFormat,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -226,8 +232,9 @@ fn write_zip(
             }
         };
         let size = file.metadata()?.len();
+        let format = row.format();
         zip.start_file(
-            file_entry(&row.id),
+            file_entry(&row.id, format),
             stored.large_file(size >= u64::from(u32::MAX)),
         )?;
         let hash = copy_hashing(&mut BufReader::new(file), &mut zip)?;
@@ -241,6 +248,7 @@ fn write_zip(
             parent_document_id: row.parent_document_id,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            format,
         });
     }
 
@@ -379,10 +387,13 @@ fn restore_document<D: Deref<Target = Connection>, R: Read + Seek>(
     category_map: &HashMap<String, String>,
     document_map: &HashMap<String, String>,
 ) -> AppResult<(String, bool)> {
-    let tmp = paths.tmp.join(format!("{}.pdf", new_id()));
+    // The extension tells the import which format the file is.
+    let tmp = paths
+        .tmp
+        .join(format!("{}.{}", new_id(), doc.format.extension()));
     let result = (|| -> AppResult<(String, bool)> {
         let mut entry = zip
-            .by_name(&file_entry(&doc.id))
+            .by_name(&file_entry(&doc.id, doc.format))
             .map_err(|_| AppError::InvalidBackup("The file is missing from the backup.".into()))?;
         let mut out = BufWriter::new(File::create(&tmp)?);
         let hash = copy_hashing(&mut entry, &mut out)?;
@@ -645,6 +656,27 @@ mod tests {
     }
 
     #[test]
+    fn office_documents_round_trip() {
+        let src = library();
+        let file = src.paths.root.join("Plan.docx");
+        storage::format::tests::write_office(&file, DocumentFormat::Docx, &[]);
+        let outcome =
+            storage::import_file(&src.conn, &src.paths, &FakeProbe, &file, None, None, None);
+        let ImportOutcome::Imported(doc) = outcome.unwrap() else {
+            panic!("unexpected duplicate")
+        };
+        let out = tempfile::tempdir().unwrap();
+        let (backup_file, _) = backup(&src, out.path());
+
+        let dst = library();
+        let summary = restore(&dst, &backup_file).unwrap();
+        assert_eq!(summary.imported, 1);
+        let restored = &documents::list(&dst.conn).unwrap()[0];
+        assert_eq!(restored.file_name, "Plan.docx");
+        assert_eq!(restored.hash, doc.hash);
+    }
+
+    #[test]
     fn round_trip_into_an_empty_library() {
         let (src, report, version) = sample();
         let out = tempfile::tempdir().unwrap();
@@ -802,7 +834,7 @@ mod tests {
         rewrite_entry(
             &file,
             &damaged,
-            &file_entry(&report.id),
+            &file_entry(&report.id, DocumentFormat::Pdf),
             b"%PDF-1.7\ntampered",
         );
 
