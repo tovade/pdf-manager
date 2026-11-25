@@ -93,6 +93,7 @@ export function shortcutGroups(): ShortcutGroup[] {
         { label: t("shortcuts.fitWidth"), combos: [S.fitWidth] },
         { label: t("shortcuts.zoomWheel"), combos: [["mod", "Wheel"]] },
         { label: t("shortcuts.scrollPages"), combos: [["Arrows"], ["PageUp"], ["PageDown"]] },
+        { label: t("shortcuts.railPages"), combos: [["ArrowUp"], ["ArrowDown"], ["Home"], ["End"]] },
       ],
     },
     {

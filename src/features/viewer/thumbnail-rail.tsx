@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, type KeyboardEvent } from "react";
 
 import { thumbnailUrl } from "@/features/library/thumbnail-url";
 import type { Document } from "@/lib/api";
@@ -92,11 +92,38 @@ export function ThumbnailRail({
     virtualizer.scrollToIndex(current, { align: "auto" });
   }, [current, virtualizer]);
 
+  // The page last asked for with the keyboard, so repeated presses step on from it even
+  // when the document can't scroll far enough to make it `current` (short last pages).
+  const target = useRef(current);
+  useEffect(() => {
+    target.current = current;
+  }, [current]);
+
+  // Up/Down move between pages (Home/End: first/last) instead of scrolling the rail.
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    let next: number;
+    if (e.key === "ArrowDown") next = target.current + 1;
+    else if (e.key === "ArrowUp") next = target.current - 1;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = pages.length - 1;
+    else return;
+    e.preventDefault();
+    next = Math.max(0, Math.min(pages.length - 1, next));
+    target.current = next;
+    // Keep focus on the rail itself: the focused thumbnail may be virtualized away.
+    scrollRef.current?.focus({ preventScroll: true });
+    onSelect(next);
+  };
+
   return (
     <nav
       ref={scrollRef}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
       aria-label={t("viewer.pagesNav")}
-      className="h-full w-40 shrink-0 overflow-y-auto border-r bg-sidebar px-2"
+      aria-keyshortcuts="ArrowUp ArrowDown Home End"
+      className="h-full w-40 shrink-0 overflow-y-auto border-r bg-sidebar px-2 outline-none"
     >
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((item) => {
