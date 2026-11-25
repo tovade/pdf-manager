@@ -14,7 +14,7 @@ export const commands = {
 	reorderCategories: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("reorder_categories", { ids }, options),
 	listDocuments: (options?: InvokeOptions) => __TAURI_INVOKE<Document[]>("list_documents", undefined, options),
 	/**
-	 *  Imports files (from the open dialog or an OS drop). Folders are ignored; non-PDFs,
+	 *  Imports files (from the open dialog or an OS drop). Folders are ignored; unsupported,
 	 *  corrupt and password-protected files are reported individually in `failed`.
 	 */
 	importFiles: (paths: string[], categoryId: string | null, onProgress: Channel<ImportProgress>, options?: InvokeOptions) => __TAURI_INVOKE<ImportReport>("import_files", { paths, categoryId, onProgress }, options),
@@ -28,6 +28,11 @@ export const commands = {
 	checkDocumentName: (name: string, excludeId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("check_document_name", { name, excludeId }, options),
 	deleteDocuments: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_documents", { ids }, options),
 	revealDocument: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_document", { id }, options),
+	/**
+	 *  Opens a document's file in the app the system associates with it (Word, PowerPoint,
+	 *  Excel, …). Used for formats the built-in viewer doesn't handle.
+	 */
+	openDocumentInApp: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_document_in_app", { id }, options),
 	/**
 	 *  Opens a PDF without adding it to the library. Reopening the same file returns the same
 	 *  document (with its edits from this session).
@@ -182,7 +187,11 @@ export type Document = {
 	missing: boolean,
 	/**  Opened from outside the library: not in the collection until saved to it. */
 	external: boolean,
+	/**  Only PDFs open in the viewer; other formats open in the system's default app. */
+	format: DocumentFormat,
 };
+
+export type DocumentFormat = "pdf" | "docx" | "pptx" | "xlsx";
 
 export type ExportMode = 
 /**  Write to a path chosen by the user (outside the library). */

@@ -2,6 +2,7 @@
 //! database and the file on disk consistent. Pure, synchronous and unit-tested; commands
 //! call these from blocking threads.
 
+pub mod format;
 pub mod naming;
 
 use std::collections::HashSet;
@@ -16,6 +17,7 @@ use crate::db::{new_id, now_ms};
 use crate::error::{AppError, AppResult};
 use crate::paths::Paths;
 use crate::pdf::worker::PdfProbe;
+use format::{DocumentFormat, probe_office};
 use naming::{file_name_for, name_key, sanitize_display_name, unique_name, validate_display_name};
 
 #[derive(Debug)]
@@ -46,15 +48,24 @@ fn has_pdf_header(path: &Path) -> AppResult<bool> {
     Ok(buf[..read].windows(5).any(|w| w == b"%PDF-"))
 }
 
-fn conflict(name: &str) -> AppError {
-    AppError::NameConflict(format!("A PDF named \"{name}\" already exists"))
+fn conflict(file_name: &str) -> AppError {
+    AppError::NameConflict(format!("A document named \"{file_name}\" already exists"))
 }
 
 /// Picks a free display name based on `base` (DB and disk).
-fn free_name(conn: &Connection, paths: &Paths, base: &str) -> AppResult<String> {
+fn free_name(
+    conn: &Connection,
+    paths: &Paths,
+    base: &str,
+    format: DocumentFormat,
+) -> AppResult<String> {
     unique_name(base, |candidate| {
-        Ok(documents::name_key_taken(conn, &name_key(candidate), None)?
-            || paths.document_file(&file_name_for(candidate)).exists())
+        Ok(
+            documents::name_key_taken(conn, &name_key(candidate, format), None)?
+                || paths
+                    .document_file(&file_name_for(candidate, format))
+                    .exists(),
+        )
     })
 }
 
@@ -69,7 +80,7 @@ fn copy_into_library(paths: &Paths, src: &Path, file_name: &str) -> AppResult<Pa
     let dest = paths.document_file(file_name);
     if dest.exists() {
         let _ = fs::remove_file(&staging);
-        return Err(conflict(file_name.trim_end_matches(".pdf")));
+        return Err(conflict(file_name));
     }
     if let Err(e) = fs::rename(&staging, &dest) {
         let _ = fs::remove_file(&staging);
@@ -95,19 +106,31 @@ pub fn place_file(tmp: &Path, dest: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// Checks that `src` is a file with a `.pdf` extension and a PDF header.
-fn check_pdf_file(src: &Path) -> AppResult<fs::Metadata> {
+fn file_metadata(src: &Path) -> AppResult<fs::Metadata> {
     let meta = fs::metadata(src).map_err(|_| AppError::FileMissing("File not found".into()))?;
     if !meta.is_file() {
         return Err(AppError::InvalidPdf("Not a file".into()));
     }
-    let is_pdf_ext = src
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    if !is_pdf_ext || !has_pdf_header(src)? {
+    Ok(meta)
+}
+
+/// Checks that `src` is a file with a `.pdf` extension and a PDF header.
+fn check_pdf_file(src: &Path) -> AppResult<fs::Metadata> {
+    let meta = file_metadata(src)?;
+    let is_pdf = DocumentFormat::from_path(src) == Some(DocumentFormat::Pdf);
+    if !is_pdf || !has_pdf_header(src)? {
         return Err(AppError::InvalidPdf("Not a PDF file".into()));
     }
     Ok(meta)
+}
+
+/// Checks that `src` is a file the library can hold (by extension; PDFs also by header,
+/// Office files are checked when probed) and returns its metadata and format.
+fn check_library_file(src: &Path) -> AppResult<(fs::Metadata, DocumentFormat)> {
+    match DocumentFormat::from_path(src) {
+        Some(DocumentFormat::Pdf) | None => Ok((check_pdf_file(src)?, DocumentFormat::Pdf)),
+        Some(format) => Ok((file_metadata(src)?, format)),
+    }
 }
 
 /// Opens a PDF from outside the library without importing it: the file stays where it is
@@ -146,7 +169,7 @@ pub fn open_external(
     let file_name = src
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| file_name_for(&display_name));
+        .unwrap_or_else(|| file_name_for(&display_name, DocumentFormat::Pdf));
     let now = now_ms();
     let row = DocumentRow {
         id,
@@ -209,15 +232,21 @@ pub fn adopt_external(
     if let Some(existing) = documents::find_by_hash(conn, hash)? {
         return Err(AppError::AlreadyInLibrary(existing.id));
     }
-    let display_name = free_name(conn, paths, &sanitize_display_name(&row.display_name))?;
-    let file_name = file_name_for(&display_name);
+    let format = DocumentFormat::Pdf;
+    let display_name = free_name(
+        conn,
+        paths,
+        &sanitize_display_name(&row.display_name),
+        format,
+    )?;
+    let file_name = file_name_for(&display_name, format);
     let dest = copy_into_library(paths, &src, &file_name)?;
     if let Err(e) = documents::adopt_external(
         conn,
         id,
         &display_name,
         &file_name,
-        &name_key(&display_name),
+        &name_key(&display_name, format),
         category_id,
     ) {
         let _ = fs::remove_file(&dest);
@@ -226,7 +255,8 @@ pub fn adopt_external(
     documents::get(conn, id)
 }
 
-/// Imports one file. Duplicates (same content hash) are reported, not re-imported.
+/// Imports one file (a PDF or an Office document). Duplicates (same content hash) are
+/// reported, not re-imported.
 pub fn import_file(
     conn: &Connection,
     paths: &Paths,
@@ -236,30 +266,33 @@ pub fn import_file(
     preferred_name: Option<&str>,
     parent_document_id: Option<&str>,
 ) -> AppResult<ImportOutcome> {
-    let meta = check_pdf_file(src)?;
+    let (meta, format) = check_library_file(src)?;
     let hash = hash_file(src)?;
     if let Some(existing) = documents::find_by_hash(conn, &hash)? {
         return Ok(ImportOutcome::Duplicate(existing));
     }
 
-    let info = probe.probe(src)?;
+    let page_count = match format {
+        DocumentFormat::Pdf => probe.probe(src)?.page_count,
+        office => probe_office(src, office)?,
+    };
 
     let stem = preferred_name
         .map(str::to_string)
         .or_else(|| src.file_stem().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    let display_name = free_name(conn, paths, &sanitize_display_name(&stem))?;
-    let file_name = file_name_for(&display_name);
+    let display_name = free_name(conn, paths, &sanitize_display_name(&stem), format)?;
+    let file_name = file_name_for(&display_name, format);
     let dest = copy_into_library(paths, src, &file_name)?;
 
     let now = now_ms();
     let row = DocumentRow {
         id: new_id(),
-        name_key: name_key(&display_name),
+        name_key: name_key(&display_name, format),
         display_name,
         file_name,
         hash,
-        page_count: i64::from(info.page_count),
+        page_count: i64::from(page_count),
         category_id: category_id.map(str::to_string),
         size_bytes: meta.len() as i64,
         parent_document_id: parent_document_id.map(str::to_string),
@@ -289,21 +322,22 @@ pub fn rename_document(
     if name == row.display_name {
         return Ok(row);
     }
-    let key = name_key(&name);
+    let format = row.format();
+    let key = name_key(&name, format);
+    let file_name = file_name_for(&name, format);
     if documents::name_key_taken(conn, &key, Some(id))? {
-        return Err(conflict(&name));
+        return Err(conflict(&file_name));
     }
-    let file_name = file_name_for(&name);
     let old = paths.document_file(&row.file_name);
     let new = paths.document_file(&file_name);
     if !old.is_file() {
         return Err(AppError::FileMissing(
-            "The file for this PDF is missing, so it can't be renamed.".into(),
+            "The file for this document is missing, so it can't be renamed.".into(),
         ));
     }
     // A stray file with that name (not ours): don't clobber it. Case-only renames are fine.
     if key != row.name_key && new.exists() {
-        return Err(conflict(&name));
+        return Err(conflict(&file_name));
     }
 
     probe.release();
@@ -325,6 +359,7 @@ pub fn batch_rename(
     struct Plan {
         id: String,
         name: String,
+        file_name: String,
         key: String,
         old: PathBuf,
         new: PathBuf,
@@ -343,10 +378,12 @@ pub fn batch_rename(
         batch_old_keys.insert(row.name_key.clone());
         let name = validate_display_name(new_name)
             .map_err(|e| AppError::InvalidName(format!("{}: {e}", row.display_name)))?;
-        let key = name_key(&name);
+        let format = row.format();
+        let key = name_key(&name, format);
+        let file_name = file_name_for(&name, format);
         if !seen_keys.insert(key.clone()) {
             return Err(AppError::NameConflict(format!(
-                "Two PDFs would both be named \"{name}\""
+                "Two documents would both be named \"{file_name}\""
             )));
         }
         let old = paths.document_file(&row.file_name);
@@ -360,10 +397,11 @@ pub fn batch_rename(
             continue;
         }
         plans.push(Plan {
-            new: paths.document_file(&file_name_for(&name)),
+            new: paths.document_file(&file_name),
             staged: paths.tmp.join(format!("{id}.renaming")),
             id: id.clone(),
             name,
+            file_name,
             key,
             old,
         });
@@ -384,10 +422,10 @@ pub fn batch_rename(
             .ok()
             .is_some_and(|other| batch_ids.contains(other.as_str()));
         if taken_by_other && !other_in_batch {
-            return Err(conflict(&p.name));
+            return Err(conflict(&p.file_name));
         }
         if !taken_by_other && p.new.exists() && !batch_old_keys.contains(&p.key) {
-            return Err(conflict(&p.name));
+            return Err(conflict(&p.file_name));
         }
     }
     if plans.is_empty() {
@@ -434,7 +472,7 @@ pub fn batch_rename(
             )?;
         }
         for p in &plans {
-            documents::update_name(&tx, &p.id, &p.name, &file_name_for(&p.name), &p.key)?;
+            documents::update_name(&tx, &p.id, &p.name, &p.file_name, &p.key)?;
         }
         tx.commit()?;
         Ok(())
@@ -555,6 +593,43 @@ mod tests {
             0,
             "no staging leftovers"
         );
+    }
+
+    #[test]
+    fn office_documents_keep_their_extension() {
+        let env = env();
+        let src = env.src.join("Q3 Deck.PPTX");
+        format::tests::write_office(
+            &src,
+            DocumentFormat::Pptx,
+            &[("ppt/slides/slide1.xml", b"<s/>")],
+        );
+        let deck = imported(import(&env, &src));
+        assert_eq!(deck.file_name, "Q3 Deck.pptx");
+        assert_eq!(deck.format(), DocumentFormat::Pptx);
+        assert_eq!(deck.page_count, 1);
+
+        // Same display name as a PDF: different files, so both are allowed.
+        let pdf = imported(import(&env, &write_pdf(&env, "Q3 Deck.pdf", "x")));
+        assert_eq!(pdf.display_name, "Q3 Deck");
+
+        let renamed =
+            rename_document(&env.conn, &env.paths, &FakeProbe, &deck.id, "Final.pptx").unwrap();
+        assert_eq!(renamed.display_name, "Final");
+        assert!(env.paths.document_file("Final.pptx").is_file());
+        rename_document(&env.conn, &env.paths, &FakeProbe, &pdf.id, "final").unwrap();
+    }
+
+    #[test]
+    fn rejects_files_that_arent_what_their_extension_says() {
+        let env = env();
+        let fake = env.src.join("notes.docx");
+        fs::write(&fake, "plain text").unwrap();
+        assert!(matches!(import(&env, &fake), Err(AppError::InvalidPdf(_))));
+        let other = env.src.join("notes.txt");
+        fs::write(&other, "plain text").unwrap();
+        assert!(matches!(import(&env, &other), Err(AppError::InvalidPdf(_))));
+        assert_eq!(fs::read_dir(&env.paths.library).unwrap().count(), 0);
     }
 
     #[test]

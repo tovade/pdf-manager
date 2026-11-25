@@ -9,7 +9,7 @@ describe("t", () => {
   });
 
   it("fills placeholders", () => {
-    expect(t("library.importTooltip", { title: "Taxes" })).toBe("Import PDFs into Taxes");
+    expect(t("library.importTooltip", { title: "Taxes" })).toBe("Import documents into Taxes");
   });
 
   it("picks the plural form from count and formats numbers", () => {
@@ -19,7 +19,7 @@ describe("t", () => {
   });
 
   it("handles plurals with extra placeholders", () => {
-    expect(t("library.moved", { count: 2, target: "Taxes" })).toBe("Moved 2 PDFs to Taxes");
+    expect(t("library.moved", { count: 2, target: "Taxes" })).toBe("Moved 2 documents to Taxes");
   });
 });
 

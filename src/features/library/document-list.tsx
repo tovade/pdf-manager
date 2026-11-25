@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 import { InlineRename } from "./inline-rename";
 import { listKeyHandler } from "./navigation";
-import { Thumbnail } from "./thumbnail";
+import { FormatBadge, Thumbnail } from "./thumbnail";
 import { clearSelectionOnBackground, useDocItem } from "./use-doc-item";
 
 const ROW = 44;
@@ -49,6 +49,7 @@ const DocumentRow = memo(function DocumentRow({
             {doc.displayName}
           </span>
         )}
+        <FormatBadge format={doc.format} className="shrink-0" />
         {doc.missing && (
           <span className="flex shrink-0 items-center gap-1 text-xs text-destructive">
             <TriangleAlertIcon className="size-3.5" aria-hidden /> {t("library.missing")}
@@ -56,7 +57,9 @@ const DocumentRow = memo(function DocumentRow({
         )}
       </div>
       <span className="hidden truncate text-muted-foreground @xl:block">{categoryName}</span>
-      <span className="text-right text-muted-foreground tabular-nums">{doc.pageCount}</span>
+      <span className="text-right text-muted-foreground tabular-nums">
+        {doc.format === "docx" && doc.pageCount === 0 ? "–" : doc.pageCount}
+      </span>
       <span className="text-right text-muted-foreground tabular-nums">{formatBytes(doc.sizeBytes)}</span>
       <span className="hidden text-right text-muted-foreground tabular-nums @xl:block">
         {formatDate(doc.createdAt)}

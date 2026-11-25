@@ -54,7 +54,7 @@ function DocsOverlay({ ids }: { ids: string[] }) {
           {ids.length}
         </span>
       )}
-      <span className="sr-only">{t("common.pdfs", { count: ids.length })}</span>
+      <span className="sr-only">{t("common.documents", { count: ids.length })}</span>
     </div>
   );
 }

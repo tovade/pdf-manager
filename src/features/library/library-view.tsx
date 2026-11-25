@@ -151,7 +151,7 @@ export function LibraryView() {
           <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline" aria-live="polite">
             {selectedCount > 0
               ? t("library.selectedOf", { selected: selectedCount, total: visible.length })
-              : t("common.pdfs", { count: visible.length })}
+              : t("common.documents", { count: visible.length })}
           </span>
         )}
         <div className="ml-auto flex items-center gap-1.5">

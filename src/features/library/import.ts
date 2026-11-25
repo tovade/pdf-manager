@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { toast } from "sonner";
 
 import { commands, errorMessage, type ImportProgress, type ImportReport } from "@/lib/api";
+import { LIBRARY_EXTENSIONS } from "@/lib/document-format";
 import { t } from "@/lib/i18n";
 import { invalidateLibrary } from "@/lib/queries";
 import { useSelection } from "@/stores/selection";
@@ -86,7 +87,12 @@ export function useImport() {
         multiple: true,
         directory: false,
         title: t("import.dialogTitle"),
-        filters: [{ name: t("import.filterName"), extensions: ["pdf", "PDF"] }],
+        filters: [
+          {
+            name: t("import.filterName"),
+            extensions: LIBRARY_EXTENSIONS.flatMap((e) => [e, e.toUpperCase()]),
+          },
+        ],
       });
       if (picked?.length) await importPaths(picked, categoryId);
     },

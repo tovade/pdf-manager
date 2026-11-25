@@ -7,6 +7,8 @@ describe("validateDisplayName", () => {
   it("accepts and normalizes", () => {
     expect(validateDisplayName("  Report 2024  ")).toEqual({ ok: true, name: "Report 2024" });
     expect(validateDisplayName("Invoice.PDF")).toEqual({ ok: true, name: "Invoice" });
+    expect(validateDisplayName("Deck.pptx")).toEqual({ ok: true, name: "Deck" });
+    expect(validateDisplayName("v1.docx.bak")).toEqual({ ok: true, name: "v1.docx.bak" });
     expect(validateDisplayName("v1.2 notes")).toEqual({ ok: true, name: "v1.2 notes" });
     expect(validateDisplayName("Café")).toEqual({ ok: true, name: "Café" });
     expect(validateDisplayName("CONTRACT").ok).toBe(true);
@@ -54,5 +56,6 @@ describe("nameKey", () => {
   it("is case-insensitive", () => {
     expect(nameKey("Report")).toBe(nameKey("REPORT"));
     expect(nameKey("x")).toBe("x.pdf");
+    expect(nameKey("X", "docx")).toBe("x.docx");
   });
 });

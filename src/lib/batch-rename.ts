@@ -1,3 +1,4 @@
+import type { DocumentFormat } from "./api";
 import { t } from "./i18n";
 import { nameKey, validateDisplayName } from "./names";
 
@@ -6,6 +7,8 @@ export interface BatchSource {
   displayName: string;
   pageCount: number;
   createdAt: number;
+  /** Defaults to "pdf"; names only conflict within the same format. */
+  format?: DocumentFormat;
 }
 
 export interface BatchOptions {
@@ -69,16 +72,17 @@ export function expandPattern(
  */
 export function previewBatch(
   items: readonly BatchSource[],
-  others: readonly { displayName: string }[],
+  others: readonly { displayName: string; format?: DocumentFormat }[],
   opts: BatchOptions,
 ): BatchPreview[] {
-  const taken = new Set(others.map((o) => nameKey(o.displayName)));
+  const taken = new Set(others.map((o) => nameKey(o.displayName, o.format)));
   const rows = items.map((src, i) => {
     const raw = expandPattern(opts.pattern, src, opts.start + i, opts);
     const check = validateDisplayName(raw);
     const to = check.ok ? check.name : raw.trim();
     return {
       id: src.id,
+      key: nameKey(to, src.format),
       from: src.displayName,
       to,
       error: check.ok ? null : check.error,
@@ -86,10 +90,9 @@ export function previewBatch(
     };
   });
   const counts = new Map<string, number>();
-  for (const r of rows) counts.set(nameKey(r.to), (counts.get(nameKey(r.to)) ?? 0) + 1);
-  return rows.map((r) => {
+  for (const r of rows) counts.set(r.key, (counts.get(r.key) ?? 0) + 1);
+  return rows.map(({ key, ...r }) => {
     if (r.error) return r;
-    const key = nameKey(r.to);
     if ((counts.get(key) ?? 0) > 1) return { ...r, error: t("batchRename.duplicate") };
     if (taken.has(key)) return { ...r, error: t("batchRename.taken") };
     return r;

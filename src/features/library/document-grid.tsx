@@ -4,13 +4,14 @@ import { memo, useEffect, useRef } from "react";
 
 import { useElementSize } from "@/hooks/use-element-size";
 import type { Document } from "@/lib/api";
+import { countLabel } from "@/lib/document-format";
 import { formatBytes } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { InlineRename } from "./inline-rename";
 import { listKeyHandler } from "./navigation";
-import { Thumbnail } from "./thumbnail";
+import { FormatBadge, Thumbnail } from "./thumbnail";
 import { clearSelectionOnBackground, useDocItem } from "./use-doc-item";
 
 const PAD = 16;
@@ -54,6 +55,7 @@ const DocumentCard = memo(function DocumentCard({
         )}
       >
         <Thumbnail doc={doc} width={thumbWidth} className="size-full" />
+        <FormatBadge format={doc.format} className="absolute top-1.5 right-1.5" />
         {doc.missing && (
           <span className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded bg-destructive px-1.5 py-0.5 text-[11px] font-medium text-white">
             <TriangleAlertIcon className="size-3" aria-hidden /> {t("library.fileMissing")}
@@ -75,7 +77,7 @@ const DocumentCard = memo(function DocumentCard({
           </p>
         )}
         <p className="truncate text-[11px] text-muted-foreground">
-          {t("common.pages", { count: doc.pageCount })} · {formatBytes(doc.sizeBytes)}
+          {countLabel(doc)} · {formatBytes(doc.sizeBytes)}
         </p>
       </div>
     </div>

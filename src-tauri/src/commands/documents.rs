@@ -8,6 +8,7 @@ use super::{AppStateRef, blocking};
 use crate::db::categories;
 use crate::db::documents::{self, Document};
 use crate::error::{AppError, AppResult};
+use crate::storage::format::DocumentFormat;
 use crate::storage::{self, ImportOutcome};
 
 #[tauri::command]
@@ -50,7 +51,7 @@ pub struct ImportReport {
     pub failed: Vec<ImportFailure>,
 }
 
-/// Imports files (from the open dialog or an OS drop). Folders are ignored; non-PDFs,
+/// Imports files (from the open dialog or an OS drop). Folders are ignored; unsupported,
 /// corrupt and password-protected files are reported individually in `failed`.
 #[tauri::command]
 #[specta::specta]
@@ -167,10 +168,16 @@ pub async fn check_document_name(
 ) -> AppResult<String> {
     blocking(&state, move |s| {
         let name = storage::naming::validate_display_name(&name)?;
-        let key = storage::naming::name_key(&name);
-        if documents::name_key_taken(&s.read_db(), &key, exclude_id.as_deref())? {
+        let db = s.read_db();
+        let format = match &exclude_id {
+            Some(id) => documents::get(&db, id)?.format(),
+            None => DocumentFormat::Pdf,
+        };
+        let file_name = storage::naming::file_name_for(&name, format);
+        let key = storage::naming::name_key(&name, format);
+        if documents::name_key_taken(&db, &key, exclude_id.as_deref())? {
             return Err(AppError::NameConflict(format!(
-                "A PDF named \"{name}\" already exists"
+                "A document named \"{file_name}\" already exists"
             )));
         }
         Ok(name)
@@ -199,11 +206,34 @@ pub async fn reveal_document(state: AppStateRef<'_>, id: String) -> AppResult<()
         let path = row.source_file(&s.paths);
         if !path.is_file() {
             return Err(AppError::FileMissing(
-                "The file for this PDF is missing.".into(),
+                "The file for this document is missing.".into(),
             ));
         }
         tauri_plugin_opener::reveal_item_in_dir(&path)
             .map_err(|e| AppError::Io(format!("Couldn't open the file manager: {e}")))
+    })
+    .await
+}
+
+/// Opens a document's file in the app the system associates with it (Word, PowerPoint,
+/// Excel, …). Used for formats the built-in viewer doesn't handle.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_document_in_app(state: AppStateRef<'_>, id: String) -> AppResult<()> {
+    blocking(&state, move |s| {
+        let row = documents::get(&s.read_db(), &id)?;
+        let path = row.source_file(&s.paths);
+        if !path.is_file() {
+            return Err(AppError::FileMissing(
+                "The file for this document is missing.".into(),
+            ));
+        }
+        tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| {
+            AppError::Io(format!(
+                "Couldn't open \"{}\". Is an app for this kind of file installed? ({e})",
+                row.file_name
+            ))
+        })
     })
     .await
 }
