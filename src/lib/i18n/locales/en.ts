@@ -106,6 +106,7 @@ export const en = {
     fitWidth: "Fit width",
     zoomWheel: "Zoom around the pointer",
     scrollPages: "Scroll the pages",
+    railPages: "Go to the previous/next page (in the pages bar)",
     undo: "Undo",
     redo: "Redo",
     deleteAnnotation: "Delete the selected annotations",
