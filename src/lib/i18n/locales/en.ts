@@ -62,7 +62,7 @@ export const en = {
   sidebar: {
     title: "Sidebar",
     description: "Library views and categories.",
-    toggle: "Show or hide the sidebar",
+    toggle: "Collapse or expand the sidebar",
   },
 
   theme: {
@@ -91,7 +91,7 @@ export const en = {
     },
     or: "or",
     showShortcuts: "Show keyboard shortcuts",
-    toggleSidebar: "Show or hide the sidebar",
+    toggleSidebar: "Collapse or expand the sidebar",
     closeTab: "Close the current tab",
     nextTab: "Next tab",
     previousTab: "Previous tab",

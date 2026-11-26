@@ -13,6 +13,8 @@ interface UiState {
   viewMode: ViewMode;
   search: string;
   sidebarWidth: number;
+  /** False = sidebar collapsed to icons. */
+  sidebarOpen: boolean;
   /** Open viewer tabs (document ids), in tab order. */
   openDocs: string[];
   /** "library" or a document id. */
@@ -22,6 +24,7 @@ interface UiState {
   setViewMode: (mode: ViewMode) => void;
   setSearch: (search: string) => void;
   setSidebarWidth: (width: number) => void;
+  setSidebarOpen: (open: boolean) => void;
   openDocument: (id: string) => void;
   closeDocument: (id: string) => void;
   closeDocuments: (ids: readonly string[]) => void;
@@ -46,6 +49,7 @@ export const useUi = create<UiState>()(
       viewMode: "grid",
       search: "",
       sidebarWidth: SIDEBAR_DEFAULT,
+      sidebarOpen: true,
       openDocs: [],
       activeTab: LIBRARY_TAB,
 
@@ -53,6 +57,7 @@ export const useUi = create<UiState>()(
       setViewMode: (viewMode) => set({ viewMode }),
       setSearch: (search) => set({ search }),
       setSidebarWidth: (width) => set({ sidebarWidth: clampSidebar(width) }),
+      setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
       openDocument: (id) =>
         set((s) => ({
           openDocs: s.openDocs.includes(id) ? s.openDocs : [...s.openDocs, id],
@@ -80,7 +85,12 @@ export const useUi = create<UiState>()(
       name: "pdfshelf.ui",
       version: 1,
       storage: createJSONStorage(() => localStorage),
-      partialize: (s) => ({ viewMode: s.viewMode, sidebarWidth: s.sidebarWidth, view: s.view }),
+      partialize: (s) => ({
+        viewMode: s.viewMode,
+        sidebarWidth: s.sidebarWidth,
+        sidebarOpen: s.sidebarOpen,
+        view: s.view,
+      }),
     },
   ),
 );

@@ -103,20 +103,22 @@ export function AppSidebar() {
   const deleteCount = toDelete ? (counts.byCategory.get(toDelete.id) ?? 0) : 0;
 
   return (
-    <Sidebar collapsible="offcanvas">
-      <SidebarHeader className="px-4 pt-4 pb-2">
+    <Sidebar collapsible="icon">
+      <SidebarHeader className="px-4 pt-4 pb-2 group-data-[collapsible=icon]:px-2.5">
         <div className="flex items-center gap-2 font-semibold tracking-tight">
-          <img src={logoUrl} alt="" className="size-7" draggable={false} />
-          {t("app.name")}
+          <img src={logoUrl} alt="" className="size-7 shrink-0" draggable={false} />
+          <span className="truncate group-data-[collapsible=icon]:hidden">{t("app.name")}</span>
         </div>
       </SidebarHeader>
-      <SidebarContent>
+      {/* Collapsed to icons, many categories still need to scroll. */}
+      <SidebarContent className="group-data-[collapsible=icon]:overflow-y-auto">
         <SidebarGroup>
           <SidebarGroupLabel>{t("library.title")}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
+                  tooltip={t("library.allPdfs")}
                   isActive={sameView(view, { kind: "all" })}
                   onClick={() => setView({ kind: "all" })}
                 >
@@ -175,6 +177,7 @@ export function AppSidebar() {
               {categories?.length === 0 && (
                 <SidebarMenuItem>
                   <SidebarMenuButton
+                    tooltip={t("library.newCategory")}
                     onClick={() => setDialog({ open: true })}
                     className="text-muted-foreground"
                   >
@@ -187,8 +190,8 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="flex-row items-center justify-between py-2 pr-2 pl-4 text-xs text-muted-foreground">
-        <span>
+      <SidebarFooter className="flex-row items-center justify-between py-2 pr-2 pl-4 text-xs text-muted-foreground group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+        <span className="group-data-[collapsible=icon]:hidden">
           {t("library.footer", {
             pdfs: t("common.documents", { count: counts.all }),
             size: formatBytes(counts.bytes),
