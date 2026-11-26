@@ -8,6 +8,7 @@ pub mod documents;
 pub mod export;
 pub mod external;
 pub mod forms;
+pub mod links;
 pub mod ocr;
 pub mod organize;
 

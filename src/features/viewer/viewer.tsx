@@ -4,6 +4,7 @@ import {
   LibraryBigIcon,
   Loader2Icon,
   MessageSquareTextIcon,
+  SearchIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -21,7 +22,15 @@ import { useAnnotationShortcuts } from "@/features/annotations/use-annotation-sh
 import { requestCloseTab, saveExternalToLibrary } from "@/features/external/external";
 import { FormLayer } from "@/features/forms/form-layer";
 import { useDocumentForms } from "@/features/forms/use-document-forms";
+import { LinkLayer } from "@/features/links/link-layer";
+import type { DocPosition } from "@/features/links/use-page-links";
 import { openOrganizer } from "@/features/organizer/store";
+import { LabelWithShortcut } from "@/features/shortcuts/shortcut-keys";
+import { ariaKeyshortcuts } from "@/features/shortcuts/keys";
+import { SHORTCUTS } from "@/features/shortcuts/shortcuts";
+import { FindBar } from "@/features/text/find-bar";
+import { TextLayerView } from "@/features/text/text-layer";
+import { useFindInDocument } from "@/features/text/use-find";
 import type { Annotation, Document } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useDocument } from "@/lib/queries";
@@ -176,16 +185,37 @@ export function Viewer({ docId }: { docId: string }) {
   useAnnotationShortcuts(docId, isActive, ready ? pdfState.pages : NO_PAGES);
   // Leaving the document drops the annotation selection.
   useEffect(() => () => useAnnotationUi.getState().clear(), [docId]);
+  const loadedPdf = ready ? pdfState.pdf : null;
+  const loadedPages = ready ? pdfState.pages : NO_PAGES;
+  const navigateTo = useCallback((to: DocPosition) => {
+    if (to.fraction > 0) api.current?.scrollToPoint(to.pageIndex, to.fraction);
+    else api.current?.scrollToPage(to.pageIndex);
+  }, []);
   const renderOverlay = useCallback(
     (index: number, info: PageInfo, zoom: number) => (
       <>
         <FormLayer docId={docId} pageIndex={index} info={info} zoom={zoom} part="drawing" />
         <AnnotationLayer docId={docId} pageIndex={index} info={info} zoom={zoom} />
+        {loadedPdf && (
+          <TextLayerView docId={docId} pdf={loadedPdf} pageIndex={index} info={info} zoom={zoom} />
+        )}
+        {loadedPdf && (
+          <LinkLayer
+            docId={docId}
+            pdf={loadedPdf}
+            pages={loadedPages}
+            pageIndex={index}
+            info={info}
+            zoom={zoom}
+            onNavigate={navigateTo}
+          />
+        )}
         <FormLayer docId={docId} pageIndex={index} info={info} zoom={zoom} part="controls" />
       </>
     ),
-    [docId],
+    [docId, loadedPdf, loadedPages, navigateTo],
   );
+  const find = useFindInDocument(docId, isActive, loadedPages, navigateTo);
   useEffect(() => {
     if (ready) api.current?.focus();
   }, [ready]);
@@ -243,6 +273,23 @@ export function Viewer({ docId }: { docId: string }) {
           </TooltipTrigger>
           <TooltipContent>{t("annotations.panel.toggle")}</TooltipContent>
         </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Toggle
+              size="sm"
+              pressed={find.open}
+              disabled={!ready}
+              onPressedChange={(pressed) => (pressed ? find.openFind() : find.close())}
+              aria-label={t("text.find.button")}
+              aria-keyshortcuts={ariaKeyshortcuts(SHORTCUTS.findInDocument, isMac)}
+            >
+              <SearchIcon />
+            </Toggle>
+          </TooltipTrigger>
+          <TooltipContent>
+            <LabelWithShortcut label={t("text.find.button")} combo={SHORTCUTS.findInDocument} />
+          </TooltipContent>
+        </Tooltip>
         {doc.external && <ExternalActions doc={doc} />}
         {/* Organizing creates a library document, so it's for library PDFs only. */}
         {!doc.external && (
@@ -269,7 +316,16 @@ export function Viewer({ docId }: { docId: string }) {
             <ThumbnailRail doc={doc} pages={pdfState.pages} current={page} onSelect={goToPage} />
           </div>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          {ready && find.open && (
+            <FindBar
+              doc={doc}
+              pdf={pdfState.pdf}
+              currentPage={page}
+              inputRef={find.inputRef}
+              onClose={() => api.current?.focus()}
+            />
+          )}
           {ready ? (
             <PagesView
               apiRef={api}

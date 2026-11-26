@@ -177,3 +177,115 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Selectable page text (pdf.js text layer, see features/text/text-layer.tsx). Adapted from
+ * pdfjs-dist/web/pdf_viewer.css: spans are invisible, positioned in % of the page and sized
+ * from --total-scale-factor, so they sit exactly on the rendered glyphs.
+ */
+.pdf-text-layer {
+  --user-unit: 1;
+  --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  /* Keep the spans' z-index inside the layer, so links and form fields above stay clickable. */
+  isolation: isolate;
+}
+
+.pdf-text-layer .pdf-text-content {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: transparent;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-text-content[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.pdf-text-content[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.pdf-text-content[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}
+
+.pdf-text-content :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.pdf-text-content > :not(.markedContent),
+.pdf-text-content .markedContent span:not(.markedContent, .highlight) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text-content .markedContent {
+  display: contents;
+}
+.pdf-text-content span[role="img"] {
+  user-select: none;
+  cursor: default;
+}
+
+/* Only the select tool selects text; over an annotation, clicks go to the annotation. */
+.pdf-text-layer[data-active] .pdf-text-content span {
+  pointer-events: auto;
+}
+.pdf-text-layer[data-pass-through] .pdf-text-content span,
+.pdf-text-layer:not([data-active]) .pdf-text-content span {
+  pointer-events: none;
+}
+
+.pdf-text-content ::selection {
+  background: color-mix(in srgb, AccentColor, transparent 60%);
+  color: transparent;
+}
+.pdf-text-content br::selection {
+  background: transparent;
+}
+
+.pdf-text-content .endOfContent {
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  display: block;
+  cursor: default;
+  user-select: none;
+}
+.pdf-text-layer.selecting .endOfContent {
+  top: 0;
+  pointer-events: auto;
+}
+
+/* Search hits. */
+.pdf-text-content .highlight {
+  position: static;
+  margin: -1px;
+  padding: 1px;
+  border-radius: 3px;
+  background-color: rgb(250 204 21 / 0.4);
+}
+.pdf-text-content .highlight.selected {
+  background-color: rgb(234 88 12 / 0.45);
+  outline: 2px solid rgb(234 88 12 / 0.8);
+}

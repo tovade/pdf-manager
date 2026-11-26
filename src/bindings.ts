@@ -33,6 +33,8 @@ export const commands = {
 	 *  Excel, …). Used for formats the built-in viewer doesn't handle.
 	 */
 	openDocumentInApp: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_document_in_app", { id }, options),
+	/**  Opens a link from a PDF (http, https or mailto) in the system's default app. */
+	openUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_url", { url }, options),
 	/**
 	 *  Opens a PDF without adding it to the library. Reopening the same file returns the same
 	 *  document (with its edits from this session).
