@@ -63,6 +63,8 @@ export const en = {
     title: "Sidebar",
     description: "Library views and categories.",
     toggle: "Collapse or expand the sidebar",
+    collapse: "Collapse sidebar",
+    expand: "Expand sidebar",
   },
 
   theme: {

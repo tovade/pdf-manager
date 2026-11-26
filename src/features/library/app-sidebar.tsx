@@ -26,13 +26,14 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
+  SidebarSeparator,
 } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Category } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useCategories, useDeleteCategory, useDocuments, useReorderCategories } from "@/lib/queries";
-import { useUi, type LibraryView } from "@/stores/ui";
+import { LIBRARY_TAB, useUi, type LibraryView } from "@/stores/ui";
 
 import logoUrl from "../../../assets/logo.svg?url";
 
@@ -42,6 +43,7 @@ import { CategoryItem, DroppableViewItem, type CategoryActions } from "./categor
 import { categoryIcon } from "./category-style";
 import { categoryDndId } from "./dnd-types";
 import { useImport } from "./import";
+import { SidebarToggle } from "./sidebar-toggle";
 
 function sameView(a: LibraryView, b: LibraryView): boolean {
   if (a.kind !== b.kind) return false;
@@ -51,6 +53,8 @@ function sameView(a: LibraryView, b: LibraryView): boolean {
 export function AppSidebar() {
   const view = useUi((s) => s.view);
   const setView = useUi((s) => s.setView);
+  // The library header has its own toggle; a viewer tab has none, so offer one here.
+  const viewingDoc = useUi((s) => s.activeTab !== LIBRARY_TAB);
   const { data: documents } = useDocuments();
   const { data: categories, isPending: categoriesPending } = useCategories();
   const reorder = useReorderCategories();
@@ -105,11 +109,13 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="px-4 pt-4 pb-2 group-data-[collapsible=icon]:px-2.5">
-        <div className="flex items-center gap-2 font-semibold tracking-tight">
+        <div className="flex items-center gap-2 font-semibold tracking-tight group-data-[collapsible=icon]:flex-col">
           <img src={logoUrl} alt="" className="size-7 shrink-0" draggable={false} />
           <span className="truncate group-data-[collapsible=icon]:hidden">{t("app.name")}</span>
+          {viewingDoc && <SidebarToggle className="-mr-2 ml-auto group-data-[collapsible=icon]:mx-0" />}
         </div>
       </SidebarHeader>
+      {viewingDoc && <SidebarSeparator className="hidden group-data-[collapsible=icon]:block" />}
       {/* Collapsed to icons, many categories still need to scroll. */}
       <SidebarContent className="group-data-[collapsible=icon]:overflow-y-auto">
         <SidebarGroup>

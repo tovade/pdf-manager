@@ -13,7 +13,6 @@ import { useEffect, useId, useMemo, useRef } from "react";
 import { ThemeToggle } from "@/components/theme";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -34,6 +33,7 @@ import { EmptyState } from "./empty-state";
 import { useImport } from "./import";
 import { LibraryDialogs } from "./library-dialogs";
 import { useOsDrag } from "./os-drop";
+import { SidebarToggle } from "./sidebar-toggle";
 import { useLibraryShortcuts } from "./use-library-shortcuts";
 import { useVisibleDocuments } from "./visible-documents";
 
@@ -145,7 +145,7 @@ export function LibraryView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-        <SidebarTrigger />
+        <SidebarToggle />
         <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
         {visible.length > 0 && (
           <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline" aria-live="polite">
