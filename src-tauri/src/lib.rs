@@ -40,6 +40,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::documents::delete_documents,
             commands::documents::reveal_document,
             commands::documents::open_document_in_app,
+            commands::links::open_url,
             commands::external::open_external,
             commands::external::list_external_documents,
             commands::external::close_external,
