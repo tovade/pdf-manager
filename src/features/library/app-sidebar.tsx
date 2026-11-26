@@ -26,13 +26,14 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
+  SidebarSeparator,
 } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Category } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useCategories, useDeleteCategory, useDocuments, useReorderCategories } from "@/lib/queries";
-import { useUi, type LibraryView } from "@/stores/ui";
+import { LIBRARY_TAB, useUi, type LibraryView } from "@/stores/ui";
 
 import logoUrl from "../../../assets/logo.svg?url";
 
@@ -42,6 +43,7 @@ import { CategoryItem, DroppableViewItem, type CategoryActions } from "./categor
 import { categoryIcon } from "./category-style";
 import { categoryDndId } from "./dnd-types";
 import { useImport } from "./import";
+import { SidebarToggle } from "./sidebar-toggle";
 
 function sameView(a: LibraryView, b: LibraryView): boolean {
   if (a.kind !== b.kind) return false;
@@ -51,6 +53,8 @@ function sameView(a: LibraryView, b: LibraryView): boolean {
 export function AppSidebar() {
   const view = useUi((s) => s.view);
   const setView = useUi((s) => s.setView);
+  // The library header has its own toggle; a viewer tab has none, so offer one here.
+  const viewingDoc = useUi((s) => s.activeTab !== LIBRARY_TAB);
   const { data: documents } = useDocuments();
   const { data: categories, isPending: categoriesPending } = useCategories();
   const reorder = useReorderCategories();
@@ -103,20 +107,24 @@ export function AppSidebar() {
   const deleteCount = toDelete ? (counts.byCategory.get(toDelete.id) ?? 0) : 0;
 
   return (
-    <Sidebar collapsible="offcanvas">
-      <SidebarHeader className="px-4 pt-4 pb-2">
-        <div className="flex items-center gap-2 font-semibold tracking-tight">
-          <img src={logoUrl} alt="" className="size-7" draggable={false} />
-          {t("app.name")}
+    <Sidebar collapsible="icon">
+      <SidebarHeader className="px-4 pt-4 pb-2 group-data-[collapsible=icon]:px-2.5">
+        <div className="flex items-center gap-2 font-semibold tracking-tight group-data-[collapsible=icon]:flex-col">
+          <img src={logoUrl} alt="" className="size-7 shrink-0" draggable={false} />
+          <span className="truncate group-data-[collapsible=icon]:hidden">{t("app.name")}</span>
+          {viewingDoc && <SidebarToggle className="-mr-2 ml-auto group-data-[collapsible=icon]:mx-0" />}
         </div>
       </SidebarHeader>
-      <SidebarContent>
+      {viewingDoc && <SidebarSeparator className="hidden group-data-[collapsible=icon]:block" />}
+      {/* Collapsed to icons, many categories still need to scroll. */}
+      <SidebarContent className="group-data-[collapsible=icon]:overflow-y-auto">
         <SidebarGroup>
           <SidebarGroupLabel>{t("library.title")}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
+                  tooltip={t("library.allPdfs")}
                   isActive={sameView(view, { kind: "all" })}
                   onClick={() => setView({ kind: "all" })}
                 >
@@ -175,6 +183,7 @@ export function AppSidebar() {
               {categories?.length === 0 && (
                 <SidebarMenuItem>
                   <SidebarMenuButton
+                    tooltip={t("library.newCategory")}
                     onClick={() => setDialog({ open: true })}
                     className="text-muted-foreground"
                   >
@@ -187,8 +196,8 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="flex-row items-center justify-between py-2 pr-2 pl-4 text-xs text-muted-foreground">
-        <span>
+      <SidebarFooter className="flex-row items-center justify-between py-2 pr-2 pl-4 text-xs text-muted-foreground group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+        <span className="group-data-[collapsible=icon]:hidden">
           {t("library.footer", {
             pdfs: t("common.documents", { count: counts.all }),
             size: formatBytes(counts.bytes),

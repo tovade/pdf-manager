@@ -31,7 +31,9 @@ import {
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Category } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -68,7 +70,12 @@ export function DroppableViewItem({
   const highlight = useDropHighlight(isOver, null);
   return (
     <SidebarMenuItem ref={setNodeRef} {...{ [OS_DROP_ATTR]: "" }}>
-      <SidebarMenuButton isActive={active} onClick={onSelect} className={cn(highlight && dropClasses)}>
+      <SidebarMenuButton
+        tooltip={label}
+        isActive={active}
+        onClick={onSelect}
+        className={cn(highlight && dropClasses)}
+      >
         <Icon />
         <span>{label}</span>
       </SidebarMenuButton>
@@ -152,6 +159,7 @@ export function CategoryItem({
   });
   const highlight = useDropHighlight(isOver, c.id);
   const menuProps = { c, index, total, actions };
+  const { state, isMobile } = useSidebar();
 
   return (
     <SidebarMenuItem
@@ -161,20 +169,29 @@ export function CategoryItem({
       className={cn(isDragging && "z-10 opacity-80")}
     >
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <SidebarMenuButton
-            isActive={active}
-            onClick={onSelect}
-            className={cn(highlight && dropClasses)}
-            {...attributes}
-            {...listeners}
-            aria-roledescription={t("categories.roleDescription")}
-            aria-label={t("categories.itemLabel", { name: c.name, count })}
-          >
-            <Icon style={c.color ? { color: c.color } : undefined} />
-            <span>{c.name}</span>
-          </SidebarMenuButton>
-        </ContextMenuTrigger>
+        {/* Tooltip set up by hand: SidebarMenuButton's own `tooltip` wraps it in a Tooltip root,
+            which ContextMenuTrigger's asChild can't attach to. */}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <ContextMenuTrigger asChild>
+              <SidebarMenuButton
+                isActive={active}
+                onClick={onSelect}
+                className={cn(highlight && dropClasses)}
+                {...attributes}
+                {...listeners}
+                aria-roledescription={t("categories.roleDescription")}
+                aria-label={t("categories.itemLabel", { name: c.name, count })}
+              >
+                <Icon style={c.color ? { color: c.color } : undefined} />
+                <span>{c.name}</span>
+              </SidebarMenuButton>
+            </ContextMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile}>
+            {c.name}
+          </TooltipContent>
+        </Tooltip>
         <ContextMenuContent className="w-48">
           <CategoryMenuItems {...menuProps} Item={ContextMenuItem} Separator={ContextMenuSeparator} />
         </ContextMenuContent>

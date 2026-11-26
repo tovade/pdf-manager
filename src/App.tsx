@@ -22,6 +22,8 @@ const Viewer = lazy(() => import("@/features/viewer/viewer").then((m) => ({ defa
 
 export default function App() {
   const sidebarWidth = useUi((s) => s.sidebarWidth);
+  const sidebarOpen = useUi((s) => s.sidebarOpen);
+  const setSidebarOpen = useUi((s) => s.setSidebarOpen);
   const activeTab = useUi((s) => s.activeTab);
   const hasOpenDocs = useUi((s) => s.openDocs.length > 0);
   const { importPaths } = useImport();
@@ -34,6 +36,8 @@ export default function App() {
     <LibraryDnd>
       <SidebarProvider
         className="h-full min-h-0"
+        open={sidebarOpen}
+        onOpenChange={setSidebarOpen}
         style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
       >
         <AppSidebar />
