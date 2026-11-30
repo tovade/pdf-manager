@@ -36,7 +36,7 @@ const RailItem = memo(function RailItem({
     >
       <span
         className={cn(
-          "block overflow-hidden rounded-sm bg-white shadow-sm ring-1 ring-black/10 transition-shadow",
+          "pdf-page block overflow-hidden rounded-sm bg-white shadow-sm ring-1 ring-black/10 transition-shadow",
           current ? "ring-2 ring-primary" : "group-hover:ring-primary/50",
         )}
         style={{ width: THUMB_W, height: h }}

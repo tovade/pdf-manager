@@ -1,12 +1,17 @@
 import { createContext, useContext } from "react";
 
-export type ThemePreference = "system" | "light" | "dark";
-export type ResolvedTheme = "light" | "dark";
+import type { Palette, ResolvedTheme, ThemePreference } from "@/lib/theme/prefs";
+
+export type { Palette, ResolvedTheme, ThemePreference };
 
 export interface ThemeContextValue {
   preference: ThemePreference;
   resolved: ResolvedTheme;
+  palette: Palette;
+  darkPages: boolean;
   setPreference: (p: ThemePreference) => void;
+  setPalette: (p: Palette) => void;
+  setDarkPages: (on: boolean) => void;
 }
 
 export const ThemeContext = createContext<ThemeContextValue | null>(null);

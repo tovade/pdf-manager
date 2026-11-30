@@ -7,11 +7,20 @@
     <title>PDFShelf</title>
     <script>
       // Apply the theme before first paint to avoid a light flash in dark mode.
+      // Mirrors readPrefs/applyToRoot in src/lib/theme/prefs.ts (ThemeProvider re-applies it).
       try {
-        const pref = localStorage.getItem("pdfshelf.theme");
+        const root = document.documentElement;
+        let prefs = {};
+        try {
+          prefs = JSON.parse(localStorage.getItem("pdfshelf.appearance") || "{}") || {};
+        } catch {}
+        const mode = prefs.mode || localStorage.getItem("pdfshelf.theme");
         const dark =
-          pref === "dark" || (pref !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.classList.toggle("dark", dark);
+          mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        root.classList.toggle("dark", dark);
+        root.style.colorScheme = dark ? "dark" : "light";
+        if (typeof prefs.palette === "string" && prefs.palette !== "blue") root.dataset.theme = prefs.palette;
+        if (prefs.darkPages === true) root.setAttribute("data-dark-pages", "");
       } catch {}
     </script>
   </head>

@@ -5,11 +5,13 @@ import {
   MoveHorizontalIcon,
   PanelLeftIcon,
   ScanIcon,
+  SunMoonIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
+import { useTheme } from "@/components/theme-context";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -108,6 +110,26 @@ function PageField({ page, count, onGo }: { page: number; count: number; onGo: (
         {t("viewer.pageOf", { count })}
       </span>
     </div>
+  );
+}
+
+/** Shows pages with inverted lightness (a global display preference, see theme.tsx). */
+function DarkPagesToggle() {
+  const { darkPages, setDarkPages } = useTheme();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Toggle
+          size="sm"
+          pressed={darkPages}
+          onPressedChange={setDarkPages}
+          aria-label={t("theme.darkPages")}
+        >
+          <SunMoonIcon />
+        </Toggle>
+      </TooltipTrigger>
+      <TooltipContent>{t("theme.darkPagesTooltip")}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -217,6 +239,8 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
           <LabelWithShortcut label={t("viewer.fitWidth")} combo={SHORTCUTS.fitWidth} />
         </TooltipContent>
       </Tooltip>
+
+      <DarkPagesToggle />
 
       <h2 className="mx-3 hidden min-w-0 flex-1 truncate text-center text-sm font-medium lg:block">
         {p.title}

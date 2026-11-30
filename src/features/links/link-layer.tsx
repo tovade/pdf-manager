@@ -108,7 +108,7 @@ function LinkArea({ link, scale, follow }: { link: PageLink; scale: number; foll
             follow();
           }}
           onKeyDown={onKeyDown}
-          className="pointer-events-auto absolute cursor-pointer rounded-[2px] outline-none hover:bg-sky-500/15 focus-visible:ring-2 focus-visible:ring-sky-500"
+          className="pointer-events-auto absolute cursor-pointer rounded-[2px] outline-none hover:bg-hint/15 focus-visible:ring-2 focus-visible:ring-hint"
           style={{ left: d.x * scale, top: d.y * scale, width: d.width * scale, height: d.height * scale }}
         />
       </ContextMenuTrigger>

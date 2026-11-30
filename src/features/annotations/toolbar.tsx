@@ -229,6 +229,7 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
                 >
                   <span
                     className="size-4 rounded-full ring-1 ring-black/20 ring-offset-1 ring-offset-background"
+                    data-color-swatch
                     style={{ backgroundColor: selectionColor ?? currentColor }}
                     aria-hidden
                   />
@@ -255,6 +256,7 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
                     title={colorName(c)}
                     onClick={() => setColor(c)}
                     className="flex size-7 items-center justify-center rounded-full ring-1 ring-black/15 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    data-color-swatch
                     style={{ backgroundColor: c }}
                   >
                     {(selectionColor ?? currentColor) === c && (
