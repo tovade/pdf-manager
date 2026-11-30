@@ -57,7 +57,7 @@ const DocumentCard = memo(function DocumentCard({
         <Thumbnail doc={doc} width={thumbWidth} className="size-full" />
         <FormatBadge format={doc.format} className="absolute top-1.5 right-1.5" />
         {doc.missing && (
-          <span className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded bg-destructive px-1.5 py-0.5 text-[11px] font-medium text-white">
+          <span className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded bg-destructive px-1.5 py-0.5 text-[11px] font-medium text-destructive-foreground">
             <TriangleAlertIcon className="size-3" aria-hidden /> {t("library.fileMissing")}
           </span>
         )}

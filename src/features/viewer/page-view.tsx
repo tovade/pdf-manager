@@ -2,7 +2,6 @@ import { AnnotationMode, type PDFDocumentProxy, type RenderTask } from "pdfjs-di
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { t } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 
 import { CSS_PER_PT, outputScale } from "./layout";
 import type { PageInfo } from "./pdf";
@@ -97,7 +96,7 @@ export const PageView = memo(function PageView({
       data-page-index={index}
       role="group"
       aria-label={t("viewer.page", { number: index + 1 })}
-      className={cn("relative mx-auto overflow-hidden bg-white shadow-md ring-1 ring-black/5")}
+      className="pdf-page relative mx-auto overflow-hidden bg-white shadow-md ring-1 ring-black/5"
       style={{ width: cssW, height: cssH }}
     >
       {error && (

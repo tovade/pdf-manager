@@ -8,5 +8,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // theme-contrast.test.ts reads index.css?raw; other CSS stays stubbed out.
+    css: { include: [/index\.css/] },
   },
 });

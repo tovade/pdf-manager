@@ -72,6 +72,23 @@ export const en = {
     system: "System",
     light: "Light",
     dark: "Dark",
+    mode: "Mode",
+    palette: "Colors",
+    palettes: {
+      blue: "Blue",
+      teal: "Teal",
+      green: "Green",
+      violet: "Violet",
+      rose: "Rose",
+      amber: "Amber",
+      paper: "Paper",
+      midnight: "Midnight",
+      forest: "Forest",
+      lavender: "Lavender",
+      contrast: "High contrast",
+    },
+    darkPages: "Dark pages",
+    darkPagesTooltip: "Dark pages (display only, exports are unchanged)",
   },
 
   errorBoundary: {

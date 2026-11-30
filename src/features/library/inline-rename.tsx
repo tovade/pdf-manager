@@ -102,7 +102,7 @@ export function InlineRename({ doc, className }: { doc: Document; className?: st
         <p
           id={errorId}
           role="alert"
-          className="absolute top-full left-0 z-20 mt-1 w-max max-w-60 rounded-md bg-destructive px-2 py-1 text-xs text-white shadow-md"
+          className="absolute top-full left-0 z-20 mt-1 w-max max-w-60 rounded-md bg-destructive px-2 py-1 text-xs text-destructive-foreground shadow-md"
         >
           {error}
         </p>

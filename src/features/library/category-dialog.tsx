@@ -92,6 +92,7 @@ function CategoryForm({ category, onDone }: { category?: Category; onDone: () =>
               title={colorName(c)}
               onClick={() => setColor(c)}
               className="flex size-7 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              data-color-swatch
               style={{ backgroundColor: c }}
             >
               {color === c && <CheckIcon className="size-4 text-white" />}

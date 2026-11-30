@@ -105,7 +105,7 @@ const FONT_STACK: Record<FontFamily, string> = {
 /** Approximate advance of one character, as a fraction of the font size (for comb boxes). */
 const CHAR_WIDTH = 0.6;
 /** Fillable fields get a light tint on hover so they're discoverable. */
-const HINT = "rounded-[2px] outline-none hover:bg-sky-500/15 focus-visible:ring-2 focus-visible:ring-sky-500";
+const HINT = "rounded-[2px] outline-none hover:bg-hint/15 focus-visible:ring-2 focus-visible:ring-hint";
 
 interface ControlProps {
   docId: string;
@@ -142,7 +142,7 @@ function TextControl({ docId, field, widget, value, scale, style }: ControlProps
     className: cn(
       "absolute resize-none border-0 p-0",
       HINT,
-      focused ? "bg-white ring-2 ring-sky-500" : "bg-transparent text-transparent caret-transparent",
+      focused ? "bg-white ring-2 ring-hint" : "bg-transparent text-transparent caret-transparent",
     ),
     style: {
       ...style,
@@ -194,7 +194,7 @@ function ChoiceControl({ docId, field, value, scale, style }: ControlProps) {
       className={cn(
         "absolute appearance-none border-0 p-0",
         HINT,
-        focused ? "bg-white text-black ring-2 ring-sky-500" : "bg-transparent text-transparent",
+        focused ? "bg-white text-black ring-2 ring-hint" : "bg-transparent text-transparent",
       )}
       style={{
         ...style,
@@ -273,7 +273,7 @@ function SignatureControl({ docId, field, widget, value, style }: ControlProps) 
         }
         title={strokes.length ? t("forms.changeSignature") : t("forms.signHere")}
         disabled={field.readOnly}
-        className={cn("absolute cursor-pointer", HINT, !strokes.length && "bg-sky-500/10")}
+        className={cn("absolute cursor-pointer", HINT, !strokes.length && "bg-hint/10")}
         style={style}
         onClick={() => setOpen(true)}
       />
