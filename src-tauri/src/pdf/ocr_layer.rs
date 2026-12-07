@@ -14,8 +14,16 @@ use crate::ocr::OcrWord;
 /// Rendering resolution for recognition (text of ~10pt comes out ~28 px tall).
 const OCR_DPI: f32 = 200.0;
 const MAX_WIDTH_PX: i32 = 3000;
-/// A page with at least this many characters of real text already counts as searchable.
+/// A page with fewer characters of real text than this always gets recognized.
 const MIN_EXISTING_TEXT: usize = 3;
+/// A page with at least this many characters already has a real text layer.
+const FULL_TEXT: usize = 300;
+/// Share of the page that images must cover for a page with a little text (a watermark,
+/// a page number, a scanner stamp) to still count as a scan.
+const SCAN_COVERAGE: f64 = 0.5;
+/// A recognized word mostly covered by existing text is already searchable: it is dropped
+/// so the text isn't found twice.
+const MAX_OVERLAP: f64 = 0.5;
 
 fn pdf_err(e: PdfiumError) -> AppError {
     AppError::Pdf(e.to_string())
@@ -51,11 +59,8 @@ pub fn render_page(
         return Err(AppError::NotFound("Page out of range".into()));
     }
     let page = pages.get(page_index as PdfPageIndex).map_err(pdf_err)?;
-    if !force {
-        let text = page.text().map_err(pdf_err)?.all();
-        if text.chars().filter(|c| !c.is_whitespace()).count() >= MIN_EXISTING_TEXT {
-            return Ok(None);
-        }
+    if !force && !needs_ocr(&page)? {
+        return Ok(None);
     }
     // PDFium reports the size as displayed (rotation applied).
     let render_width =
@@ -70,6 +75,81 @@ pub fn render_page(
         rgb: image.into_raw(),
         render_width,
     }))
+}
+
+/// Whether a page still needs recognition: it has (almost) no text, or only a little text
+/// on top of a scanned image (e.g. a watermark with the reader's name on every page).
+fn needs_ocr(page: &PdfPage<'_>) -> AppResult<bool> {
+    let text = page.text().map_err(pdf_err)?.all();
+    let chars = text.chars().filter(|c| !c.is_whitespace()).count();
+    if chars < MIN_EXISTING_TEXT {
+        return Ok(true);
+    }
+    if chars >= FULL_TEXT {
+        return Ok(false);
+    }
+    let page_area = f64::from(page.width().value) * f64::from(page.height().value);
+    Ok(page_area > 0.0 && image_area(page.objects().iter()) / page_area >= SCAN_COVERAGE)
+}
+
+/// Total area (points²) of the images among `objects`; a form XObject that holds an image
+/// counts with its own bounds.
+fn image_area<'a>(objects: impl Iterator<Item = PdfPageObject<'a>>) -> f64 {
+    objects
+        .map(|object| {
+            let is_image = match &object {
+                PdfPageObject::Image(_) => true,
+                PdfPageObject::XObjectForm(form) => image_area(form.iter()) > 0.0,
+                _ => false,
+            };
+            match object.bounds() {
+                Ok(b) if is_image => {
+                    let r = b.to_rect();
+                    f64::from(r.width().value) * f64::from(r.height().value)
+                }
+                _ => 0.0,
+            }
+        })
+        .sum()
+}
+
+/// `[left, bottom, right, top]` in user space.
+type Rect = [f64; 4];
+
+/// How much of `word` (0..1) the `boxes` cover (they're characters, so they don't overlap).
+fn covered_share(word: Rect, boxes: &[Rect]) -> f64 {
+    let area = (word[2] - word[0]) * (word[3] - word[1]);
+    if area <= 0.0 {
+        return 0.0;
+    }
+    let covered: f64 = boxes
+        .iter()
+        .map(|b| {
+            let w = word[2].min(b[2]) - word[0].max(b[0]);
+            let h = word[3].min(b[3]) - word[1].max(b[1]);
+            if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
+        })
+        .sum();
+    (covered / area).min(1.0)
+}
+
+/// Boxes of the text a page already has (user space).
+fn existing_text_boxes(page: &PdfPage<'_>) -> AppResult<Vec<Rect>> {
+    let text = page.text().map_err(pdf_err)?;
+    Ok(text
+        .chars()
+        .iter()
+        .filter(|c| c.unicode_char().is_some_and(|ch| !ch.is_whitespace()))
+        .filter_map(|c| {
+            let b = c.loose_bounds().ok()?;
+            Some([
+                f64::from(b.left().value),
+                f64::from(b.bottom().value),
+                f64::from(b.right().value),
+                f64::from(b.top().value),
+            ])
+        })
+        .collect())
 }
 
 /// The recognized words of one page, in the pixel space of its render.
@@ -95,6 +175,7 @@ fn add_word<'a>(
     font: PdfFontToken,
     cfg: &PdfRenderConfig,
     word: &OcrWord,
+    existing: &[Rect],
 ) -> AppResult<()> {
     let [l, t, r, b] = word.rect;
     let to_page = |x: i32, y: i32| -> AppResult<Vec2> {
@@ -102,9 +183,25 @@ fn add_word<'a>(
         Ok((f64::from(px.value), f64::from(py.value)))
     };
     // Display corners → user space; this also accounts for page rotation and crop box.
-    let (tl, tr, bl) = (to_page(l, t)?, to_page(r, t)?, to_page(l, b)?);
+    let (tl, tr, bl, br) = (
+        to_page(l, t)?,
+        to_page(r, t)?,
+        to_page(l, b)?,
+        to_page(r, b)?,
+    );
     let (width, height) = (len(sub(tr, tl)), len(sub(tl, bl)));
     if width < 0.5 || height < 0.5 {
+        return Ok(());
+    }
+    let xs = [tl.0, tr.0, bl.0, br.0];
+    let ys = [tl.1, tr.1, bl.1, br.1];
+    let bounds = [
+        xs.iter().copied().fold(f64::INFINITY, f64::min),
+        ys.iter().copied().fold(f64::INFINITY, f64::min),
+        xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+    ];
+    if covered_share(bounds, existing) >= MAX_OVERLAP {
         return Ok(());
     }
     let right = (sub(tr, tl).0 / width, sub(tr, tl).1 / width);
@@ -155,10 +252,11 @@ pub fn add_text_layer(
             .pages()
             .get(p.page_index as PdfPageIndex)
             .map_err(pdf_err)?;
+        let existing = existing_text_boxes(&page)?;
         page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
         let cfg = config(p.render_width);
         for word in &p.words {
-            add_word(&doc, &mut page, font, &cfg, word)?;
+            add_word(&doc, &mut page, font, &cfg, word, &existing)?;
         }
         page.regenerate_content().map_err(pdf_err)?;
     }
@@ -191,4 +289,23 @@ pub fn rasterize(pdfium: &Pdfium, source: &Path, dest: &Path) -> AppResult<()> {
             .map_err(pdf_err)?;
     }
     out.save_to_file(dest).map_err(pdf_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covered_share;
+
+    #[test]
+    fn covered_share_measures_overlap_with_existing_text() {
+        let word = [0.0, 0.0, 10.0, 10.0];
+        assert_eq!(covered_share(word, &[]), 0.0);
+        // Two characters covering the left and right halves.
+        let chars = [[0.0, 0.0, 5.0, 10.0], [5.0, 0.0, 10.0, 10.0]];
+        assert!((covered_share(word, &chars) - 1.0).abs() < 1e-9);
+        // A character on another line touches nothing.
+        assert_eq!(covered_share(word, &[[0.0, 20.0, 10.0, 30.0]]), 0.0);
+        // Half of a character overlapping a quarter of the word.
+        assert!((covered_share(word, &[[5.0, 5.0, 15.0, 15.0]]) - 0.25).abs() < 1e-9);
+        assert_eq!(covered_share([0.0, 0.0, 0.0, 10.0], &chars), 0.0);
+    }
 }
