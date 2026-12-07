@@ -786,6 +786,71 @@ mod tests {
         worker().release();
     }
 
+    /// A scan with a little real text on every page (a watermark with the reader's name, a
+    /// stamp) still gets recognized, and words that are already text aren't added twice,
+    /// even when recognition is forced on an already searchable copy.
+    #[test]
+    fn ocr_recognizes_watermarked_scans_without_duplicates() {
+        use std::sync::atomic::AtomicBool;
+
+        use crate::ocr::{Ocr, OcrWord, models_dir};
+        use crate::pdf::ocr_layer::OcrPage;
+        use crate::searchable::make_searchable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (text, scan) = (dir.path().join("text.pdf"), dir.path().join("scan.pdf"));
+        std::fs::write(&text, minimal_pdf(1, "Quarterly Report Draft")).unwrap();
+        let w = worker();
+        w.rasterize(&text, &scan).unwrap();
+        // Real (invisible) text near the bottom, away from the scanned words; rendered at
+        // 612 px wide, so pixels are points.
+        let watermarked = dir.path().join("watermarked.pdf");
+        let stamp = OcrWord {
+            text: "r1170821".into(),
+            rect: [72, 760, 250, 780],
+        };
+        let pages = vec![OcrPage {
+            page_index: 0,
+            render_width: 612,
+            words: vec![stamp],
+        }];
+        w.add_text_layer(&scan, &watermarked, pages).unwrap();
+        assert!(w.page_text(&watermarked, 0).unwrap().contains("r1170821"));
+
+        let ocr = Ocr::new(models_dir(None));
+        let run = |source: &Path, dest: &Path, force: bool| {
+            make_searchable(
+                w,
+                &ocr,
+                source,
+                dest,
+                force,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            )
+            .unwrap()
+        };
+        let out = dir.path().join("out.pdf");
+        let stats = run(&watermarked, &out, false);
+        assert_eq!(
+            stats.pages_recognized, 1,
+            "a watermark doesn't make a scan searchable"
+        );
+        let text = w.page_text(&out, 0).unwrap();
+        assert!(
+            text.contains("Quarterly") && text.contains("Report"),
+            "got {text:?}"
+        );
+        assert_eq!(text.matches("r1170821").count(), 1, "got {text:?}");
+
+        // The copy now has a full text layer: forcing recognition again adds nothing new.
+        let again = dir.path().join("again.pdf");
+        run(&out, &again, true);
+        let text = w.page_text(&again, 0).unwrap();
+        assert_eq!(text.matches("Quarterly").count(), 1, "got {text:?}");
+        w.release();
+    }
+
     /// Writes a sample export for independent validation with pdf.js:
     /// `cargo test -- --ignored write_export_sample && bun scripts/verify-export.ts`.
     #[test]
