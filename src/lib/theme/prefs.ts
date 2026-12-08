@@ -29,7 +29,7 @@ export const DEFAULT_PALETTE: Palette = "blue";
 
 /** Swatch colours for the palette picker (the palette's primary colour in light mode). */
 export const PALETTE_SWATCHES: Record<Palette, string> = {
-  blue: "oklch(0.53 0.19 259)",
+  blue: "oklch(0.44 0.14 272)",
   teal: "oklch(0.52 0.1 195)",
   green: "oklch(0.52 0.14 150)",
   violet: "oklch(0.52 0.2 295)",

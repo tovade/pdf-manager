@@ -16,9 +16,10 @@
 
 @theme inline {
   --font-sans:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  --font-heading: var(--font-sans);
+    "Atkinson Hyperlegible Next Variable", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI",
+    Roboto, Arial, sans-serif;
+  /* Reading serif for view titles, the app name and empty states (see docs/redesign.md). */
+  --font-heading: "Literata Variable", Georgia, "Times New Roman", serif;
   --font-annot: "PDFShelf Annot", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -57,6 +58,8 @@
   --color-selection-foreground: var(--selection-foreground);
   --color-drop: var(--drop);
   --color-canvas: var(--canvas);
+  --color-shelf: var(--shelf);
+  --color-shelf-edge: var(--shelf-edge);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -73,15 +76,15 @@
  * for WCAG contrast, so keep values as plain oklch()/var()/calc() it can evaluate.
  */
 :root {
-  --accent-h: 259;
-  --accent-l: 0.53;
-  --accent-c: 0.19;
-  --accent-l-dark: 0.66;
-  --accent-c-dark: 0.16;
+  --accent-h: 272;
+  --accent-l: 0.44;
+  --accent-c: 0.14;
+  --accent-l-dark: 0.77;
+  --accent-c-dark: 0.11;
   --neutral-h: var(--accent-h);
 
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.17 0.005 var(--neutral-h));
+  --background: oklch(0.966 0.003 var(--neutral-h));
+  --foreground: oklch(0.17 0.008 var(--neutral-h));
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.17 0.005 var(--neutral-h));
   --popover: oklch(1 0 0);
@@ -105,13 +108,13 @@
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --radius: 0.5rem;
-  --sidebar: oklch(0.975 0.003 var(--neutral-h));
+  --sidebar: oklch(0.94 0.005 var(--neutral-h));
   --sidebar-foreground: oklch(0.2 0.005 var(--neutral-h));
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: oklch(0.93 0.006 var(--neutral-h));
+  --sidebar-accent: oklch(0.895 0.008 var(--neutral-h));
   --sidebar-accent-foreground: oklch(0.18 0.005 var(--neutral-h));
-  --sidebar-border: oklch(0.915 0.004 var(--neutral-h));
+  --sidebar-border: oklch(0.9 0.005 var(--neutral-h));
   --sidebar-ring: var(--ring);
   --selection: oklch(var(--accent-l) var(--accent-c) var(--accent-h) / 12%);
   --selection-foreground: oklch(calc(var(--accent-l) - 0.08) var(--accent-c) var(--accent-h));
@@ -119,10 +122,15 @@
   --canvas: oklch(0.94 0.004 var(--neutral-h));
   /* Hover/focus hints for links and form fields, drawn over the (always white) page. */
   --hint: oklch(0.55 0.15 var(--accent-h));
+  /* The library shelf: ledge top face and its darker front edge. */
+  --shelf: oklch(0.875 0.008 var(--neutral-h));
+  --shelf-edge: oklch(0.79 0.01 var(--neutral-h));
+  --page-shadow: oklch(0.2 0.02 var(--neutral-h) / 28%);
+  --page-edge: oklch(0.2 0.02 var(--neutral-h) / 10%);
 }
 
 .dark {
-  --background: oklch(0.19 0.004 var(--neutral-h));
+  --background: oklch(0.225 0.006 var(--neutral-h));
   --foreground: oklch(0.96 0.003 var(--neutral-h));
   --card: oklch(0.225 0.005 var(--neutral-h));
   --card-foreground: oklch(0.96 0.003 var(--neutral-h));
@@ -141,7 +149,7 @@
   --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 14%);
   --ring: oklch(var(--accent-l-dark) var(--accent-c-dark) var(--accent-h));
-  --sidebar: oklch(0.215 0.005 var(--neutral-h));
+  --sidebar: oklch(0.198 0.006 var(--neutral-h));
   --sidebar-foreground: oklch(0.93 0.003 var(--neutral-h));
   --sidebar-accent: oklch(0.29 0.006 var(--neutral-h));
   --sidebar-accent-foreground: oklch(0.97 0.003 var(--neutral-h));
@@ -150,6 +158,10 @@
   --selection-foreground: oklch(0.8 calc(var(--accent-c-dark) - 0.04) var(--accent-h));
   --drop: oklch(var(--accent-l-dark) var(--accent-c-dark) var(--accent-h) / 22%);
   --canvas: oklch(0.16 0.004 var(--neutral-h));
+  --shelf: oklch(0.42 0.01 var(--neutral-h));
+  --shelf-edge: oklch(0.31 0.01 var(--neutral-h));
+  --page-shadow: oklch(0 0 0 / 55%);
+  --page-edge: oklch(0 0 0 / 30%);
 }
 
 /* Accent palettes: the hue (and lightness/chroma where the hue needs it). */
@@ -273,6 +285,8 @@
   --selection-foreground: oklch(0.3 0.17 262);
   --canvas: oklch(0.86 0 0);
   --hint: oklch(0.42 0.2 262);
+  --shelf: oklch(0.35 0 0);
+  --shelf-edge: oklch(0 0 0);
 }
 [data-theme="contrast"].dark {
   --background: oklch(0 0 0);
@@ -301,6 +315,8 @@
   --selection: oklch(0.82 0.11 262 / 28%);
   --selection-foreground: oklch(0.9 0.07 262);
   --canvas: oklch(0.12 0 0);
+  --shelf: oklch(0.75 0 0);
+  --shelf-edge: oklch(1 0 0);
 }
 
 /* Midnight: cool navy neutrals with a cyan accent. */
@@ -479,6 +495,29 @@
   [contenteditable="true"] {
     @apply select-text;
   }
+}
+
+/*
+ * The library shelf each grid row stands on: a lit top face over a darker front edge, with a
+ * soft shadow underneath. Colours come from the --shelf tokens, so every palette gets one.
+ */
+.shelf-ledge {
+  background: linear-gradient(
+    to bottom,
+    var(--shelf) 0,
+    var(--shelf) 3px,
+    var(--shelf-edge) 3px,
+    var(--shelf-edge) 100%
+  );
+  border-radius: 1px 1px 3px 3px;
+  box-shadow: 0 6px 10px -6px var(--page-shadow);
+}
+
+/* A page standing on the shelf. */
+.shelf-page {
+  box-shadow:
+    0 0 0 1px var(--page-edge),
+    0 2px 3px -1px var(--page-shadow);
 }
 
 /* No width animation while the user drags the sidebar edge. */

@@ -3,7 +3,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MoveHorizontalIcon,
-  PanelLeftIcon,
+  GalleryVerticalEndIcon,
   ScanIcon,
   SunMoonIcon,
   ZoomInIcon,
@@ -40,12 +40,14 @@ function IconButton({
   shortcut,
   onClick,
   disabled,
+  className,
   children,
 }: {
   label: string;
   shortcut?: Combo;
   onClick: () => void;
   disabled?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
@@ -58,6 +60,7 @@ function IconButton({
           aria-keyshortcuts={shortcut && ariaKeyshortcuts(shortcut, isMac)}
           onClick={onClick}
           disabled={disabled}
+          className={className}
         >
           {children}
         </Button>
@@ -80,7 +83,7 @@ function PageField({ page, count, onGo }: { page: number; count: number; onGo: (
     setDraft(null);
   };
   return (
-    <div className="flex items-center gap-1.5 text-sm">
+    <div className="flex shrink-0 items-center gap-1.5 text-sm whitespace-nowrap">
       <Input
         value={draft ?? String(page + 1)}
         inputMode="numeric"
@@ -121,6 +124,7 @@ function DarkPagesToggle() {
       <TooltipTrigger asChild>
         <Toggle
           size="sm"
+          className="hidden @xl:inline-flex"
           pressed={darkPages}
           onPressedChange={setDarkPages}
           aria-label={t("theme.darkPages")}
@@ -146,9 +150,19 @@ export interface ViewerToolbarProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFit: (mode: Exclude<FitMode, null>) => void;
-  /** Extra controls (annotation tools, export) on the right. */
+  /** Annotation tools: beside the other controls when there's room, else on a row of their own. */
+  annotate?: ReactNode;
+  /** Document actions (panels, find, export), kept on the first row at the right. */
   children?: ReactNode;
 }
+
+/*
+ * Layout by toolbar width (container queries, so the library sidebar counts):
+ * - ≥ 78rem: one row (navigation, annotation tools, actions), title from 90rem.
+ * - narrower: navigation and actions on the first row, annotation tools on a second one.
+ * - narrower still: zoom buttons, fit width and dark pages hide (zoom menu and theme menu
+ *   still have them), and groups wrap rather than scroll out of sight.
+ */
 
 export function ViewerToolbar(p: ViewerToolbarProps) {
   return (
@@ -156,96 +170,120 @@ export function ViewerToolbar(p: ViewerToolbarProps) {
       role="toolbar"
       aria-label={t("viewer.toolbar")}
       onKeyDown={toolbarKeyDown}
-      className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b bg-background px-2"
+      className="@container shrink-0 border-b bg-background"
     >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Toggle
-            size="sm"
-            pressed={p.showThumbnails}
-            onPressedChange={p.onToggleThumbnails}
-            aria-label={t("viewer.thumbnails")}
+      <div className="flex min-h-11 flex-wrap items-center gap-x-1 gap-y-1 px-2 py-1.5 [&_button]:shrink-0">
+        <div className="order-1 flex shrink-0 items-center gap-1">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Toggle
+                size="sm"
+                pressed={p.showThumbnails}
+                onPressedChange={p.onToggleThumbnails}
+                aria-label={t("viewer.thumbnails")}
+              >
+                <GalleryVerticalEndIcon />
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipContent>{t("viewer.thumbnails")}</TooltipContent>
+          </Tooltip>
+          <Separator orientation="vertical" className="mx-1 h-5" />
+
+          <IconButton
+            label={t("viewer.previousPage")}
+            onClick={() => p.onGoToPage(p.page - 1)}
+            disabled={p.page <= 0}
           >
-            <PanelLeftIcon />
-          </Toggle>
-        </TooltipTrigger>
-        <TooltipContent>{t("viewer.thumbnails")}</TooltipContent>
-      </Tooltip>
-      <Separator orientation="vertical" className="mx-1 h-5" />
-
-      <IconButton
-        label={t("viewer.previousPage")}
-        onClick={() => p.onGoToPage(p.page - 1)}
-        disabled={p.page <= 0}
-      >
-        <ChevronLeftIcon />
-      </IconButton>
-      <PageField page={p.page} count={p.pageCount} onGo={p.onGoToPage} />
-      <IconButton
-        label={t("viewer.nextPage")}
-        onClick={() => p.onGoToPage(p.page + 1)}
-        disabled={p.page >= p.pageCount - 1}
-      >
-        <ChevronRightIcon />
-      </IconButton>
-      <Separator orientation="vertical" className="mx-1 h-5" />
-
-      <IconButton label={t("viewer.zoomOut")} shortcut={SHORTCUTS.zoomOut} onClick={p.onZoomOut}>
-        <ZoomOutIcon />
-      </IconButton>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-20 justify-between tabular-nums"
-            aria-label={t("viewer.zoomLevel", { percent: `${String(Math.round(p.zoom * 100))}%` })}
+            <ChevronLeftIcon />
+          </IconButton>
+          <PageField page={p.page} count={p.pageCount} onGo={p.onGoToPage} />
+          <IconButton
+            label={t("viewer.nextPage")}
+            onClick={() => p.onGoToPage(p.page + 1)}
+            disabled={p.page >= p.pageCount - 1}
           >
-            {Math.round(p.zoom * 100)}%
-            <ChevronDownIcon className="opacity-60" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-40">
-          <DropdownMenuItem onSelect={() => p.onFit("width")}>
-            <MoveHorizontalIcon /> {t("viewer.fitWidth")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => p.onFit("page")}>
-            <ScanIcon /> {t("viewer.fitPage")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {PRESETS.map((z) => (
-            <DropdownMenuItem key={z} onSelect={() => p.onZoom(z)} className="tabular-nums">
-              {z * 100}%
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <IconButton label={t("viewer.zoomIn")} shortcut={SHORTCUTS.zoomIn} onClick={p.onZoomIn}>
-        <ZoomInIcon />
-      </IconButton>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Toggle
-            size="sm"
-            pressed={p.fit === "width"}
-            onPressedChange={() => p.onFit("width")}
-            aria-label={t("viewer.fitWidth")}
-            aria-keyshortcuts={ariaKeyshortcuts(SHORTCUTS.fitWidth, isMac)}
+            <ChevronRightIcon />
+          </IconButton>
+          <Separator orientation="vertical" className="mx-1 h-5" />
+
+          <IconButton
+            label={t("viewer.zoomOut")}
+            shortcut={SHORTCUTS.zoomOut}
+            onClick={p.onZoomOut}
+            className="hidden @2xl:inline-flex"
           >
-            <MoveHorizontalIcon />
-          </Toggle>
-        </TooltipTrigger>
-        <TooltipContent>
-          <LabelWithShortcut label={t("viewer.fitWidth")} combo={SHORTCUTS.fitWidth} />
-        </TooltipContent>
-      </Tooltip>
+            <ZoomOutIcon />
+          </IconButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-20 justify-between tabular-nums"
+                aria-label={t("viewer.zoomLevel", { percent: `${String(Math.round(p.zoom * 100))}%` })}
+              >
+                {Math.round(p.zoom * 100)}%
+                <ChevronDownIcon className="opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-40">
+              <DropdownMenuItem onSelect={() => p.onFit("width")}>
+                <MoveHorizontalIcon /> {t("viewer.fitWidth")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => p.onFit("page")}>
+                <ScanIcon /> {t("viewer.fitPage")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {PRESETS.map((z) => (
+                <DropdownMenuItem key={z} onSelect={() => p.onZoom(z)} className="tabular-nums">
+                  {z * 100}%
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <IconButton
+            label={t("viewer.zoomIn")}
+            shortcut={SHORTCUTS.zoomIn}
+            onClick={p.onZoomIn}
+            className="hidden @2xl:inline-flex"
+          >
+            <ZoomInIcon />
+          </IconButton>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Toggle
+                size="sm"
+                className="hidden @xl:inline-flex"
+                pressed={p.fit === "width"}
+                onPressedChange={() => p.onFit("width")}
+                aria-label={t("viewer.fitWidth")}
+                aria-keyshortcuts={ariaKeyshortcuts(SHORTCUTS.fitWidth, isMac)}
+              >
+                <MoveHorizontalIcon />
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipContent>
+              <LabelWithShortcut label={t("viewer.fitWidth")} combo={SHORTCUTS.fitWidth} />
+            </TooltipContent>
+          </Tooltip>
 
-      <DarkPagesToggle />
+          <DarkPagesToggle />
+        </div>
 
-      <h2 className="mx-3 hidden min-w-0 flex-1 truncate text-center text-sm font-medium lg:block">
-        {p.title}
-      </h2>
-      <div className="ml-auto flex items-center gap-1">{p.children}</div>
+        <h2 className="order-2 mx-3 hidden min-w-0 flex-1 truncate text-center text-sm font-medium @[90rem]:block">
+          {p.title}
+        </h2>
+
+        {p.annotate && (
+          <div className="order-4 -mx-2 flex basis-[calc(100%+1rem)] flex-wrap items-center gap-1 border-t px-2 pt-1.5 @[78rem]:order-3 @[78rem]:mx-0 @[78rem]:ml-auto @[78rem]:basis-auto @[78rem]:border-t-0 @[78rem]:px-0 @[78rem]:pt-0">
+            {p.annotate}
+          </div>
+        )}
+
+        <div className="order-3 ml-auto flex shrink-0 items-center gap-1 @[78rem]:order-4 @[78rem]:ml-0">
+          {p.children}
+        </div>
+      </div>
     </div>
   );
 }

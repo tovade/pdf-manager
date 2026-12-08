@@ -18,6 +18,11 @@ interface ThumbnailProps {
   width: number;
   page?: number;
   className?: string;
+  /**
+   * "fill" (default) letterboxes the page in the box `className` gives; "natural" sizes the image
+   * to the page's own shape within its parent (for the library shelf).
+   */
+  fit?: "fill" | "natural";
 }
 
 const FORMAT_ICONS: Record<DocumentFormat, LucideIcon> = {
@@ -50,14 +55,19 @@ export function FormatBadge({ format, className }: { format: DocumentFormat; cla
   );
 }
 
-function ThumbnailImage({ doc, width, page = 0, className }: ThumbnailProps) {
+function ThumbnailImage({ doc, width, page = 0, className, fit = "fill" }: ThumbnailProps) {
+  const natural = fit === "natural";
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
   // Office documents only have a preview when their app embedded one when saving.
   if (doc.missing || state === "failed") {
     const Icon = doc.missing ? FileWarningIcon : FORMAT_ICONS[doc.format];
     return (
       <div
-        className={cn("flex items-center justify-center bg-muted text-muted-foreground", className)}
+        className={cn(
+          "flex items-center justify-center bg-muted text-muted-foreground",
+          natural && "aspect-[3/4] h-full max-w-full",
+          className,
+        )}
         aria-hidden
       >
         <Icon className="size-1/4 max-h-8 max-w-8 min-w-4" />
@@ -75,7 +85,10 @@ function ThumbnailImage({ doc, width, page = 0, className }: ThumbnailProps) {
       onError={() => setState("failed")}
       className={cn(
         "bg-white object-contain transition-opacity duration-200",
+        natural && "max-h-full max-w-full",
         state === "loading" ? "animate-pulse bg-muted opacity-60" : "opacity-100",
+        // Until it loads the image has no size, so hold a page-shaped placeholder.
+        natural && state === "loading" && "aspect-[3/4] h-full",
         className,
       )}
     />

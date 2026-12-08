@@ -39,7 +39,7 @@ export function ExportMenu({ doc }: { doc: Document }) {
           aria-label={t("export.button")}
         >
           <ShareIcon />
-          <span className="hidden md:inline">{t("export.button")}</span>
+          <span className="hidden @3xl:inline">{t("export.button")}</span>
           <ChevronDownIcon className="opacity-60" />
         </Button>
       </DropdownMenuTrigger>

@@ -5,6 +5,7 @@ import { requestCloseTab } from "@/features/external/external";
 import { t } from "@/lib/i18n";
 import { useAllDocumentsById } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { SidebarToggle } from "@/features/library/sidebar-toggle";
 import { isMac } from "@/stores/selection";
 import { LIBRARY_TAB, tabId, tabPanelId, useUi } from "@/stores/ui";
 
@@ -54,67 +55,100 @@ export function TabStrip() {
     );
   };
 
+  const libraryActive = activeTab === LIBRARY_TAB;
   return (
-    <div
-      ref={listRef}
-      role="tablist"
-      aria-label={t("tabs.label")}
-      onKeyDown={onKeyDown}
-      className="flex h-9 shrink-0 items-end gap-0.5 overflow-x-auto border-b bg-sidebar px-1.5 pt-1"
-    >
-      {tabs.map((id) => {
-        const isLibrary = id === LIBRARY_TAB;
-        const active = id === activeTab;
-        const doc = docs.get(id);
-        const external = doc?.external ?? false;
-        const label = isLibrary ? t("tabs.library") : (doc?.displayName ?? t("tabs.document"));
-        // Opened (not imported) PDFs get a plain file icon and say so in the tooltip.
-        const Icon = isLibrary ? LibraryIcon : external ? FileIcon : FileTextIcon;
-        return (
-          <div
-            key={id}
+    <div className="flex h-9 shrink-0 items-stretch border-b bg-sidebar">
+      {/* The library header has its own sidebar toggle; a document needs one here. */}
+      {!libraryActive && (
+        <div className="flex shrink-0 items-center pl-1.5">
+          <SidebarToggle className="size-7" />
+        </div>
+      )}
+      <div
+        ref={listRef}
+        role="tablist"
+        aria-label={t("tabs.label")}
+        onKeyDown={onKeyDown}
+        className="flex min-w-0 flex-1 items-stretch pl-1.5"
+      >
+        {/* Library: a fixed "home" button, set apart from the document tabs. */}
+        <div className="flex shrink-0 items-center">
+          <button
+            type="button"
+            role="tab"
+            data-tab={LIBRARY_TAB}
+            id={tabId(LIBRARY_TAB)}
+            aria-selected={libraryActive}
+            aria-controls={libraryActive ? tabPanelId(LIBRARY_TAB) : undefined}
+            tabIndex={libraryActive ? 0 : -1}
+            onClick={() => setActiveTab(LIBRARY_TAB)}
             className={cn(
-              "group relative flex h-8 max-w-56 min-w-0 shrink-0 items-center rounded-t-md border border-b-0 text-sm",
-              active
-                ? "border-border bg-background text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-px after:bg-background"
-                : "border-transparent text-muted-foreground hover:bg-accent/60",
+              "flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium outline-none",
+              "focus-visible:ring-2 focus-visible:ring-ring",
+              libraryActive
+                ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
             )}
           >
-            <button
-              type="button"
-              role="tab"
-              data-tab={id}
-              id={tabId(id)}
-              aria-selected={active}
-              aria-controls={active ? tabPanelId(id) : undefined}
-              tabIndex={active ? 0 : -1}
-              title={external ? t("tabs.notInLibrary", { name: label }) : label}
-              onClick={() => setActiveTab(id)}
-              onAuxClick={(e) => {
-                if (e.button === 1 && !isLibrary) closeDocument(id);
-              }}
-              className="flex h-full min-w-0 items-center gap-1.5 rounded-t-md pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            >
-              <Icon className="size-3.5 shrink-0" />
-              <span className={cn("truncate", external && "italic")}>{label}</span>
-            </button>
-            {!isLibrary && (
-              <button
-                type="button"
-                aria-label={t("tabs.close", { name: label })}
-                tabIndex={-1}
-                onClick={() => closeDocument(id)}
+            <LibraryIcon className="size-4 shrink-0" aria-hidden />
+            <span>{t("tabs.library")}</span>
+          </button>
+          <div aria-hidden className="mx-2 h-5 w-px bg-border" />
+        </div>
+        <div className="flex min-w-0 flex-1 [scrollbar-width:thin] items-end gap-0.5 overflow-x-auto overflow-y-hidden pt-1 pr-1.5">
+          {openDocs.map((id) => {
+            const active = id === activeTab;
+            const doc = docs.get(id);
+            const external = doc?.external ?? false;
+            const label = doc?.displayName ?? t("tabs.document");
+            // Opened (not imported) PDFs get a plain file icon and say so in the tooltip.
+            const Icon = external ? FileIcon : FileTextIcon;
+            return (
+              <div
+                key={id}
                 className={cn(
-                  "mr-1 flex size-5 shrink-0 items-center justify-center rounded hover:bg-muted",
-                  active ? "opacity-70" : "opacity-0 group-hover:opacity-70",
+                  // Tabs shrink (down to a short label) before the strip has to scroll.
+                  "group relative flex h-8 max-w-56 min-w-28 shrink items-center rounded-t-md border border-b-0 text-sm",
+                  active
+                    ? "border-border bg-background text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-px after:bg-background"
+                    : "border-transparent text-muted-foreground hover:bg-accent/60",
                 )}
               >
-                <XIcon className="size-3.5" />
-              </button>
-            )}
-          </div>
-        );
-      })}
+                <button
+                  type="button"
+                  role="tab"
+                  data-tab={id}
+                  id={tabId(id)}
+                  aria-selected={active}
+                  aria-controls={active ? tabPanelId(id) : undefined}
+                  tabIndex={active ? 0 : -1}
+                  title={external ? t("tabs.notInLibrary", { name: label }) : label}
+                  onClick={() => setActiveTab(id)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) closeDocument(id);
+                  }}
+                  className="flex h-full min-w-0 items-center gap-1.5 rounded-t-md pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <Icon className="size-3.5 shrink-0" />
+                  <span className={cn("truncate", external && "italic")}>{label}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("tabs.close", { name: label })}
+                  tabIndex={-1}
+                  onClick={() => closeDocument(id)}
+                  className={cn(
+                    "mr-1 flex size-5 shrink-0 items-center justify-center rounded hover:bg-muted",
+                    active ? "opacity-70" : "opacity-0 group-hover:opacity-70",
+                  )}
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

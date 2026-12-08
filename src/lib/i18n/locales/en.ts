@@ -75,7 +75,7 @@ export const en = {
     mode: "Mode",
     palette: "Colors",
     palettes: {
-      blue: "Blue",
+      blue: "Ink",
       teal: "Teal",
       green: "Green",
       violet: "Violet",

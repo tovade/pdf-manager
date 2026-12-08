@@ -1,3 +1,5 @@
+import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
+import "@fontsource-variable/literata/opsz.css";
 import "./index.css";
 
 import { QueryClientProvider } from "@tanstack/react-query";
