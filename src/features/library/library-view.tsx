@@ -144,16 +144,23 @@ export function LibraryView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+      <header className="flex h-16 shrink-0 items-center gap-2 px-3 sm:pr-4">
         <SidebarToggle />
-        <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
-        {visible.length > 0 && (
-          <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline" aria-live="polite">
-            {selectedCount > 0
-              ? t("library.selectedOf", { selected: selectedCount, total: visible.length })
-              : t("common.documents", { count: visible.length })}
-          </span>
-        )}
+        <div className="flex min-w-0 items-baseline gap-2.5 pl-1">
+          <h1 className="min-w-0 truncate font-heading text-[22px] leading-tight font-semibold tracking-[-0.01em]">
+            {title}
+          </h1>
+          {visible.length > 0 && (
+            <span
+              className="hidden text-[13px] whitespace-nowrap text-muted-foreground tabular-nums sm:inline"
+              aria-live="polite"
+            >
+              {selectedCount > 0
+                ? t("library.selectedOf", { selected: selectedCount, total: visible.length })
+                : t("common.documents", { count: visible.length })}
+            </span>
+          )}
+        </div>
         <div className="ml-auto flex items-center gap-1.5">
           <div className="relative w-36 sm:w-56">
             <SearchIcon
@@ -171,7 +178,7 @@ export function LibraryView() {
               placeholder={t("library.searchPlaceholder")}
               aria-label={t("library.searchLabel")}
               aria-keyshortcuts={isMac ? "Meta+F" : "Control+F"}
-              className="h-8 pl-8"
+              className="h-8 bg-card pl-8 dark:bg-input/30"
             />
           </div>
           <ToggleGroup

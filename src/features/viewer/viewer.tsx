@@ -100,7 +100,7 @@ function ExternalActions({ doc }: { doc: Document }) {
     <>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Badge variant="outline" className="mr-1 hidden text-muted-foreground sm:inline-flex">
+          <Badge variant="outline" className="mr-1 hidden text-muted-foreground @4xl:inline-flex">
             {t("viewer.notInLibrary")}
           </Badge>
         </TooltipTrigger>
@@ -119,7 +119,7 @@ function ExternalActions({ doc }: { doc: Document }) {
         }}
       >
         <LibraryBigIcon />
-        <span className="hidden md:inline">{t("viewer.saveToLibrary")}</span>
+        <span className="hidden @3xl:inline">{t("viewer.saveToLibrary")}</span>
       </Button>
     </>
   );
@@ -258,8 +258,8 @@ export function Viewer({ docId }: { docId: string }) {
         onZoomIn={doZoomIn}
         onZoomOut={doZoomOut}
         onFit={setFit}
+        annotate={annotations.loading ? undefined : <AnnotationToolbar docId={docId} />}
       >
-        {!annotations.loading && <AnnotationToolbar docId={docId} />}
         <Tooltip>
           <TooltipTrigger asChild>
             <Toggle
@@ -310,9 +310,10 @@ export function Viewer({ docId }: { docId: string }) {
         )}
         <ExportMenu doc={doc} />
       </ViewerToolbar>
-      <div className="flex min-h-0 flex-1">
+      {/* Panels fit themselves to this area's width (container queries), not the window's. */}
+      <div className="@container relative flex min-h-0 flex-1">
         {ready && view.showThumbnails && (
-          <div className="hidden sm:block">
+          <div className="hidden @lg:block">
             <ThumbnailRail doc={doc} pages={pdfState.pages} current={page} onSelect={goToPage} />
           </div>
         )}
@@ -352,7 +353,10 @@ export function Viewer({ docId }: { docId: string }) {
           )}
         </div>
         {ready && view.showAnnotations && !annotations.loading && (
-          <AnnotationsPanel docId={docId} pages={pages} onJump={jumpTo} />
+          // Beside the pages when there's room, otherwise over them.
+          <div className="absolute inset-y-0 right-0 z-20 max-w-full shadow-xl @3xl:static @3xl:shadow-none">
+            <AnnotationsPanel docId={docId} pages={pages} onJump={jumpTo} />
+          </div>
         )}
       </div>
     </div>

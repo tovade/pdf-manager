@@ -125,8 +125,8 @@ function StatusIndicator({ status }: { status: SaveStatus | undefined }) {
       role="status"
     >
       <Icon className="size-3.5" aria-hidden />
-      {/* Narrow windows show only the icon; screen readers always get the text. */}
-      <span className="sr-only xl:not-sr-only">{content.text}</span>
+      {/* On a crowded single-row toolbar only the icon shows; screen readers always get the text. */}
+      <span className="@[78rem]:sr-only @[90rem]:not-sr-only">{content.text}</span>
     </span>
   );
 }
@@ -184,7 +184,7 @@ export function AnnotationToolbar({ docId }: { docId: string }) {
   };
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1">
       <ToggleGroup
         type="single"
         size="sm"

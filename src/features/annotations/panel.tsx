@@ -91,7 +91,7 @@ export function AnnotationsPanel({
   return (
     <aside
       aria-label={t("annotations.panel.title")}
-      className="flex h-full w-64 shrink-0 flex-col border-l bg-sidebar"
+      className="flex h-full w-64 max-w-full shrink-0 flex-col border-l bg-sidebar"
     >
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
         <h2 className="text-sm font-medium">{t("annotations.panel.title")}</h2>
