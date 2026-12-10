@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { groupFields, parseWidget } from "./fields";
+import { groupFields, parseWidget, sameValue } from "./fields";
 import { fieldValue, useFormStore } from "./store";
 
 const box = { view: [0, 0, 612, 792] as const, rotation: 0 };
@@ -111,5 +111,68 @@ describe("form store", () => {
     expect(doc().status).toBe("pending");
     store().markSaved("d", 2);
     expect([doc().savedRevision, doc().status]).toEqual([2, "saved"]);
+  });
+
+  it("bumps pageRevisions only for affected non-signature pages", () => {
+    useFormStore.setState({ docs: {} });
+    const parsed = [
+      parseWidget(widget({ id: "1R", fieldName: "p0", fieldType: "Tx" }), 0, box),
+      parseWidget(
+        widget({
+          id: "2R",
+          fieldName: "sum",
+          fieldType: "Tx",
+          fieldValue: "0",
+          readOnly: true,
+          actions: { Calculate: ['AFSimple_Calculate("SUM", new Array ("p0"));'] },
+        }),
+        2,
+        box,
+      ),
+      parseWidget(widget({ id: "3R", fieldName: "sig", fieldType: "Sig" }), 1, box),
+    ].flatMap((w) => (w ? [w] : []));
+    const multiPage = groupFields(parsed);
+    store().load("d", multiPage, []);
+    const initialRevs = doc().pageRevisions;
+    expect(initialRevs).toEqual({});
+
+    // Editing a signature never needs a pdf.js canvas re-render.
+    store().change("d", [{ fieldName: "sig", value: { kind: "signature", strokes: [[[0, 0, 0.5]]] } }]);
+    expect(doc().pageRevisions).toBe(initialRevs);
+
+    // Editing p0 bumps page 0 AND page 2 (cross-page calculated field), leaving page 1 untouched.
+    store().change("d", [{ fieldName: "p0", value: text("5") }]);
+    expect(doc().pageRevisions[0]).toBe(1);
+    expect(doc().pageRevisions[1]).toBeUndefined();
+    expect(doc().pageRevisions[2]).toBe(1);
+  });
+
+  it("compares FormValue structurally without JSON serialization", () => {
+    expect(sameValue(text("a"), text("a"))).toBe(true);
+    expect(sameValue(text("a"), text("b"))).toBe(false);
+    expect(
+      sameValue(
+        { kind: "choice", selected: ["a"], indices: [0] },
+        { kind: "choice", selected: ["a"], indices: [0] },
+      ),
+    ).toBe(true);
+    expect(
+      sameValue(
+        { kind: "choice", selected: ["a"], indices: [0] },
+        { kind: "choice", selected: ["a"], indices: [1] },
+      ),
+    ).toBe(false);
+    expect(
+      sameValue(
+        { kind: "signature", strokes: [[[0.1, 0.2, 0.5]]] },
+        { kind: "signature", strokes: [[[0.1, 0.2, 0.5]]] },
+      ),
+    ).toBe(true);
+    expect(
+      sameValue(
+        { kind: "signature", strokes: [[[0.1, 0.2, 0.5]]] },
+        { kind: "signature", strokes: [[[0.1, 0.3, 0.5]]] },
+      ),
+    ).toBe(false);
   });
 });

@@ -40,6 +40,7 @@ function onSelectionChange() {
   }
 
   // Which end of the selection is moving: the start if the end stayed put.
+  if (prevRange && !prevRange.startContainer.isConnected) prevRange = null;
   const modifyStart =
     prevRange !== null &&
     (range.compareBoundaryPoints(Range.END_TO_END, prevRange) === 0 ||
@@ -81,6 +82,7 @@ export function trackTextLayer(root: HTMLElement, content: HTMLElement, end: HTM
     if (e.button === 0) root.classList.add("selecting");
   };
   const onUp = () => {
+    if (!root.classList.contains("selecting")) return;
     const selection = document.getSelection();
     if (!selection || selection.isCollapsed) reset(layer);
   };
@@ -91,5 +93,13 @@ export function trackTextLayer(root: HTMLElement, content: HTMLElement, end: HTM
     window.removeEventListener("pointerup", onUp);
     reset(layer);
     layers.delete(content);
+    if (prevRange && (!prevRange.startContainer.isConnected || content.contains(prevRange.startContainer))) {
+      prevRange = null;
+    }
+    if (layers.size === 0 && listening) {
+      listening = false;
+      document.removeEventListener("selectionchange", onSelectionChange);
+      prevRange = null;
+    }
   };
 }

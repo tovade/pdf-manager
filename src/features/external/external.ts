@@ -12,13 +12,14 @@ import { create } from "zustand";
 
 import { cancelSaves, flushAll, setCloseGuard } from "@/features/annotations/autosave";
 import { useAnnotationStore } from "@/features/annotations/store";
-import { cancelFormSaves } from "@/features/forms/autosave";
-import { useDocHistory } from "@/features/history/timeline";
+import { forgetHistory } from "@/features/history/timeline";
+import { forgetSearch } from "@/features/text/search-store";
 import { commands, errorMessage, isAppError, type Document } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { invalidateLibrary, queryKeys } from "@/lib/queries";
 import { queryClient } from "@/lib/query-client";
 import { useUi } from "@/stores/ui";
+import { useViewerStore } from "@/stores/viewer";
 
 /** Event the backend emits when another launch hands over PDFs (see `commands/external.rs`). */
 const OPEN_FILES_EVENT = "open-files";
@@ -109,9 +110,10 @@ async function hasEdits(id: string): Promise<boolean> {
 export async function discardExternal(id: string): Promise<void> {
   useUi.getState().closeDocument(id);
   cancelSaves([id]);
-  cancelFormSaves([id]);
   useAnnotationStore.getState().forget([id]);
-  useDocHistory.setState((s) => ({ docs: { ...s.docs, [id]: undefined } }));
+  forgetHistory([id]);
+  forgetSearch([id]);
+  useViewerStore.getState().forget([id]);
   queryClient.removeQueries({ queryKey: queryKeys.annotations(id) });
   setExternalDocs((docs) => docs.filter((d) => d.id !== id));
   try {

@@ -37,16 +37,21 @@ export function useLibraryShortcuts(
       if (isEditable(e.target) || overlayOpen() || useLibraryActions.getState().renamingId) return;
 
       const sel = useSelection.getState();
-      const selectedInOrder = orderRef.current.filter((id) => sel.selected.has(id));
       if (mod && key === "a") {
         e.preventDefault();
         sel.set(orderRef.current, orderRef.current[0] ?? null);
-      } else if (e.key === "F2" && selectedInOrder.length) {
-        e.preventDefault();
-        renameSelection(selectedInOrder);
-      } else if ((e.key === "Delete" || (isMac && mod && e.key === "Backspace")) && selectedInOrder.length) {
-        e.preventDefault();
-        useLibraryActions.getState().openDialog({ kind: "delete", ids: selectedInOrder });
+      } else if (e.key === "F2" && sel.selected.size) {
+        const selectedInOrder = orderRef.current.filter((id) => sel.selected.has(id));
+        if (selectedInOrder.length) {
+          e.preventDefault();
+          renameSelection(selectedInOrder);
+        }
+      } else if ((e.key === "Delete" || (isMac && mod && e.key === "Backspace")) && sel.selected.size) {
+        const selectedInOrder = orderRef.current.filter((id) => sel.selected.has(id));
+        if (selectedInOrder.length) {
+          e.preventDefault();
+          useLibraryActions.getState().openDialog({ kind: "delete", ids: selectedInOrder });
+        }
       } else if (e.key === "Escape" && sel.selected.size) {
         sel.clear();
       }

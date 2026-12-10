@@ -7,6 +7,7 @@ import { formatBytes, formatDate } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useCategories } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { useSelection } from "@/stores/selection";
 
 import { InlineRename } from "./inline-rename";
 import { listKeyHandler } from "./navigation";
@@ -19,13 +20,15 @@ const COLUMNS = "grid-cols-[minmax(0,1fr)_5rem_5rem] @xl:grid-cols-[minmax(0,1fr
 const DocumentRow = memo(function DocumentRow({
   doc,
   order,
+  isTabStop,
   categoryName,
 }: {
   doc: Document;
   order: readonly string[];
+  isTabStop: boolean;
   categoryName: string;
 }) {
-  const { selected, isDragging, renaming, nameProps, itemProps } = useDocItem(doc, order);
+  const { selected, isDragging, renaming, nameProps, itemProps } = useDocItem(doc, order, isTabStop);
   return (
     <div
       {...itemProps}
@@ -68,10 +71,18 @@ const DocumentRow = memo(function DocumentRow({
   );
 });
 
-export function DocumentList({ docs, order }: { docs: Document[]; order: readonly string[] }) {
+export const DocumentList = memo(function DocumentList({
+  docs,
+  order,
+}: {
+  docs: Document[];
+  order: readonly string[];
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { data: categories } = useCategories();
   const names = useMemo(() => new Map(categories?.map((c) => [c.id, c.name])), [categories]);
+  const orderSet = useMemo(() => new Set(order), [order]);
+  const tabStopId = useSelection((s) => (s.anchor !== null && orderSet.has(s.anchor) ? s.anchor : order[0]));
   const virtualizer = useVirtualizer({
     count: docs.length,
     getScrollElement: () => scrollRef.current,
@@ -119,6 +130,7 @@ export function DocumentList({ docs, order }: { docs: Document[]; order: readonl
                 <DocumentRow
                   doc={doc}
                   order={order}
+                  isTabStop={doc.id === tabStopId}
                   categoryName={doc.categoryId ? (names.get(doc.categoryId) ?? "") : "—"}
                 />
               </div>
@@ -128,4 +140,4 @@ export function DocumentList({ docs, order }: { docs: Document[]; order: readonl
       </div>
     </div>
   );
-}
+});

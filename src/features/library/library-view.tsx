@@ -82,6 +82,21 @@ function LibrarySkeleton() {
   );
 }
 
+function DocumentCount({ total }: { total: number }) {
+  const selectedCount = useSelection((s) => s.selected.size);
+  if (total === 0) return null;
+  return (
+    <span
+      className="hidden text-[13px] whitespace-nowrap text-muted-foreground tabular-nums sm:inline"
+      aria-live="polite"
+    >
+      {selectedCount > 0
+        ? t("library.selectedOf", { selected: selectedCount, total })
+        : t("common.documents", { count: total })}
+    </span>
+  );
+}
+
 export function LibraryView() {
   const { title, categoryId } = useViewInfo();
   const search = useUi((s) => s.search);
@@ -93,7 +108,6 @@ export function LibraryView() {
   const importHere = () => void pickAndImport(categoryId);
   const searchRef = useRef<HTMLInputElement>(null);
   const openHintId = useId();
-  const selectedCount = useSelection((s) => s.selected.size);
   useLibraryShortcuts(order, searchRef);
 
   // Keep the selection within what's visible.
@@ -150,16 +164,7 @@ export function LibraryView() {
           <h1 className="min-w-0 truncate font-heading text-[22px] leading-tight font-semibold tracking-[-0.01em]">
             {title}
           </h1>
-          {visible.length > 0 && (
-            <span
-              className="hidden text-[13px] whitespace-nowrap text-muted-foreground tabular-nums sm:inline"
-              aria-live="polite"
-            >
-              {selectedCount > 0
-                ? t("library.selectedOf", { selected: selectedCount, total: visible.length })
-                : t("common.documents", { count: visible.length })}
-            </span>
-          )}
+          <DocumentCount total={visible.length} />
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           <div className="relative w-36 sm:w-56">

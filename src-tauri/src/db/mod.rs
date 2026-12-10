@@ -10,7 +10,7 @@ pub mod forms;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::error::AppResult;
 
@@ -19,28 +19,47 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/001_init.sql"),
     include_str!("migrations/002_form_values.sql"),
     include_str!("migrations/003_external_documents.sql"),
+    include_str!("migrations/004_performance_indexes.sql"),
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open(path)?;
-    configure(&conn)?;
+    configure(&conn, false)?;
     migrate(&conn)?;
+    Ok(conn)
+}
+
+/// Opens a read-only WAL reader connection (after `open` has initialized WAL and migrations).
+pub fn open_readonly(path: &Path) -> AppResult<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    configure(&conn, true)?;
     Ok(conn)
 }
 
 #[cfg(test)]
 pub fn open_in_memory() -> AppResult<Connection> {
     let conn = Connection::open_in_memory()?;
-    configure(&conn)?;
+    configure(&conn, false)?;
     migrate(&conn)?;
     Ok(conn)
 }
 
-fn configure(conn: &Connection) -> AppResult<()> {
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "synchronous", "NORMAL")?;
-    conn.pragma_update(None, "foreign_keys", "ON")?;
+fn configure(conn: &Connection, read_only: bool) -> AppResult<()> {
+    // Set busy_timeout first so PRAGMAs like journal_mode wait instead of failing with SQLITE_BUSY.
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    if read_only {
+        conn.pragma_update(None, "query_only", "ON")?;
+    } else {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+    }
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    // Cap page cache at ~8 MiB (allocated lazily as pages are read).
+    conn.pragma_update(None, "cache_size", -8000)?;
     Ok(())
 }
 

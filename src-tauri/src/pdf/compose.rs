@@ -45,38 +45,59 @@ pub fn compose(pdfium: &Pdfium, pages: &[ComposePage], dest: &Path) -> AppResult
     if pages.is_empty() {
         return Err(AppError::Internal("no pages to save".into()));
     }
-    let mut out = pdfium.create_new_pdf().map_err(pdf_err)?;
-    let mut sources: HashMap<&Path, PdfDocument<'_>> = HashMap::new();
-    for (i, spec) in pages.iter().enumerate() {
+    for spec in pages {
         if spec.rotate.rem_euclid(90) != 0 {
             return Err(AppError::Internal(
                 "rotation must be a multiple of 90°".into(),
             ));
         }
-        if !sources.contains_key(spec.source.as_path()) {
+    }
+    let mut out = pdfium.create_new_pdf().map_err(pdf_err)?;
+    let mut sources: HashMap<&Path, PdfDocument<'_>> = HashMap::new();
+    let mut i = 0;
+    while i < pages.len() {
+        let source_path = pages[i].source.as_path();
+        if !sources.contains_key(source_path) {
             let doc = pdfium
-                .load_pdf_from_file(&spec.source, None)
+                .load_pdf_from_file(source_path, None)
                 .map_err(map_load_error)?;
-            sources.insert(spec.source.as_path(), doc);
+            sources.insert(source_path, doc);
         }
-        let src = &sources[spec.source.as_path()];
-        if i64::from(spec.page_index) >= i64::from(src.pages().len()) {
-            return Err(AppError::NotFound(format!(
-                "Page {} doesn't exist in the source PDF.",
-                spec.page_index + 1
-            )));
+        let src = &sources[source_path];
+        let src_len = i64::from(src.pages().len());
+
+        // Batch contiguous pages from the same source into one `FPDF_ImportPages` call so
+        // PDFium shares fonts, ICC profiles and XObjects across them instead of duplicating.
+        let run_start = i;
+        let mut page_list = String::new();
+        while i < pages.len() && pages[i].source.as_path() == source_path {
+            if i64::from(pages[i].page_index) >= src_len {
+                return Err(AppError::NotFound(format!(
+                    "Page {} doesn't exist in the source PDF.",
+                    pages[i].page_index + 1
+                )));
+            }
+            if !page_list.is_empty() {
+                page_list.push(',');
+            }
+            use std::fmt::Write as _;
+            let _ = write!(page_list, "{}", pages[i].page_index + 1);
+            i += 1;
         }
-        let at = i as PdfPageIndex;
         out.pages_mut()
-            .copy_page_from_document(src, spec.page_index as PdfPageIndex, at)
+            .copy_pages_from_document(src, &page_list, run_start as PdfPageIndex)
             .map_err(pdf_err)?;
-        if spec.rotate.rem_euclid(360) != 0 {
-            let mut page = out.pages().get(at).map_err(pdf_err)?;
-            let current = degrees(page.rotation().map_err(pdf_err)?);
-            page.set_rotation(from_degrees(current + spec.rotate));
+
+        for (offset, spec) in pages[run_start..i].iter().enumerate() {
+            if spec.rotate.rem_euclid(360) != 0 {
+                let at = (run_start + offset) as PdfPageIndex;
+                let mut page = out.pages().get(at).map_err(pdf_err)?;
+                let current = degrees(page.rotation().map_err(pdf_err)?);
+                page.set_rotation(from_degrees(current + spec.rotate));
+            }
         }
     }
-    out.save_to_file(dest).map_err(pdf_err)
+    super::save_buffered(&out, dest)
 }
 
 #[cfg(test)]

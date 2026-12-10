@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { TriangleAlertIcon } from "lucide-react";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 
 import { useElementSize } from "@/hooks/use-element-size";
 import type { Document } from "@/lib/api";
@@ -8,10 +8,12 @@ import { countLabel } from "@/lib/document-format";
 import { formatBytes } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useSelection } from "@/stores/selection";
 
 import { InlineRename } from "./inline-rename";
 import { listKeyHandler } from "./navigation";
 import { FormatBadge, Thumbnail } from "./thumbnail";
+import { snapThumbWidth } from "./thumbnail-url";
 import { clearSelectionOnBackground, useDocItem } from "./use-doc-item";
 
 const PAD = 28;
@@ -35,15 +37,17 @@ function gridLayout(width: number) {
 const DocumentCard = memo(function DocumentCard({
   doc,
   order,
+  isTabStop,
   thumbWidth,
   pageHeight,
 }: {
   doc: Document;
   order: readonly string[];
+  isTabStop: boolean;
   thumbWidth: number;
   pageHeight: number;
 }) {
-  const { selected, isDragging, renaming, nameProps, itemProps } = useDocItem(doc, order);
+  const { selected, isDragging, renaming, nameProps, itemProps } = useDocItem(doc, order, isTabStop);
   return (
     <div
       {...itemProps}
@@ -100,12 +104,21 @@ const DocumentCard = memo(function DocumentCard({
   );
 });
 
-export function DocumentGrid({ docs, order }: { docs: Document[]; order: readonly string[] }) {
+export const DocumentGrid = memo(function DocumentGrid({
+  docs,
+  order,
+}: {
+  docs: Document[];
+  order: readonly string[];
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { width } = useElementSize(scrollRef);
   const { cols, cardWidth, pageHeight, rowHeight } = gridLayout(width);
   const rows = Math.ceil(docs.length / cols);
-  const thumbWidth = Math.round(cardWidth * (window.devicePixelRatio || 1));
+  const thumbWidth = snapThumbWidth(Math.round(cardWidth * (window.devicePixelRatio || 1)));
+  // Compute the single roving tab stop once (O(1) via Set) instead of scanning `order` per card.
+  const orderSet = useMemo(() => new Set(order), [order]);
+  const tabStopId = useSelection((s) => (s.anchor !== null && orderSet.has(s.anchor) ? s.anchor : order[0]));
 
   const virtualizer = useVirtualizer({
     count: rows,
@@ -158,6 +171,7 @@ export function DocumentGrid({ docs, order }: { docs: Document[]; order: readonl
                   key={doc.id}
                   doc={doc}
                   order={order}
+                  isTabStop={doc.id === tabStopId}
                   thumbWidth={thumbWidth}
                   pageHeight={pageHeight}
                 />
@@ -168,4 +182,4 @@ export function DocumentGrid({ docs, order }: { docs: Document[]; order: readonl
       )}
     </div>
   );
-}
+});

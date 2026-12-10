@@ -19,7 +19,7 @@ import { t } from "@/lib/i18n";
 import { isMac } from "@/stores/selection";
 
 import { copyText, installCopyHandler, selectedPdfText } from "./clipboard";
-import { openSearch, useDocSearch, type SearchHit } from "./search-store";
+import { openSearch, useSearchStore, type SearchHit } from "./search-store";
 import { autoLinkKey, linksFromTextLayer, useAutoLinkStore } from "@/features/links/auto-links";
 
 import { trackTextLayer } from "./selection";
@@ -58,6 +58,7 @@ export const TextLayerView = memo(function TextLayerView({
 }: TextLayerViewProps) {
   const ref = useRef<HTMLDivElement>(null);
   const selectTool = useToolStore((s) => s.tool === "select");
+  const hasPageAnnotations = useAnnotationStore((s) => (s.docs[docId]?.byPage[pageIndex]?.length ?? 0) > 0);
   const [rendered, setRendered] = useState<Rendered | null>(null);
   const [menuText, setMenuText] = useState("");
   const laidOutZoom = useRef<number | null>(null);
@@ -127,20 +128,27 @@ export const TextLayerView = memo(function TextLayerView({
   useSearchHighlights(docId, pageIndex, rendered);
 
   // Annotations win over text: while the pointer is over one (or a selected one's handles),
-  // the text lets clicks through to the annotation layer underneath.
+  // the text lets clicks through to the annotation layer underneath. Only listen on pages
+  // that actually have annotations.
   useEffect(() => {
     const container = ref.current;
-    if (!container || !selectTool) return;
+    if (!container) return;
+    if (!selectTool || !hasPageAnnotations) {
+      container.removeAttribute("data-pass-through");
+      return;
+    }
     const onMove = (e: PointerEvent) => {
       if (e.buttons !== 0) return; // don't switch in the middle of a selection or drag
       const rect = container.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
+      const items = useAnnotationStore.getState().docs[docId]?.byPage[pageIndex];
+      if (!items?.length) {
+        container.removeAttribute("data-pass-through");
+        return;
+      }
       const p = displayToUser(box, [x / scale, y / scale]);
-      const items = Object.values(useAnnotationStore.getState().docs[docId]?.items ?? {}).filter(
-        (a) => a.pageIndex === pageIndex,
-      );
       const ui = useAnnotationUi.getState();
       const selected = ui.docId === docId ? ui.selected : [];
       const margin = ANNOTATION_MARGIN_PX / scale;
@@ -160,8 +168,11 @@ export const TextLayerView = memo(function TextLayerView({
       container.toggleAttribute("data-pass-through", overAnnotation);
     };
     window.addEventListener("pointermove", onMove);
-    return () => window.removeEventListener("pointermove", onMove);
-  }, [docId, pageIndex, box, scale, selectTool]);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      container.removeAttribute("data-pass-through");
+    };
+  }, [docId, pageIndex, box, scale, selectTool, hasPageAnnotations]);
 
   // Starting a text selection drops the annotation selection, like clicking the page.
   useEffect(() => {
@@ -220,13 +231,21 @@ export const TextLayerView = memo(function TextLayerView({
 
 /** Wraps the search hits on this page in highlight spans (the current one stands out). */
 function useSearchHighlights(docId: string, pageIndex: number, rendered: Rendered | null) {
-  const { hits: allHits, current } = useDocSearch(docId);
-  const hits = useMemo(
-    () => allHits.flatMap((hit, i) => (hit.pageIndex === pageIndex ? [{ hit, current: i === current }] : [])),
-    [allHits, current, pageIndex],
-  );
+  const hitIndices = useSearchStore((s) => s.docs[docId]?.hitsByPage.get(pageIndex));
+  const activeHitIndex = useSearchStore((s) => {
+    const d = s.docs[docId];
+    if (!d || d.current < 0) return -1;
+    return d.hits[d.current]?.pageIndex === pageIndex ? d.current : -1;
+  });
   useEffect(() => {
-    if (!rendered) return;
+    if (!rendered || !hitIndices?.length) return;
+    const allHits = useSearchStore.getState().docs[docId]?.hits ?? [];
+    const hits: { hit: SearchHit; current: boolean }[] = [];
+    for (const idx of hitIndices) {
+      const hit = allHits[idx];
+      if (hit) hits.push({ hit, current: idx === activeHitIndex });
+    }
+    if (!hits.length) return;
     const touched = highlight(rendered, hits);
     return () => {
       for (const i of touched) {
@@ -234,7 +253,7 @@ function useSearchHighlights(docId: string, pageIndex: number, rendered: Rendere
         if (div) div.textContent = rendered.strs[i] ?? "";
       }
     };
-  }, [rendered, hits]);
+  }, [docId, rendered, hitIndices, activeHitIndex]);
 }
 
 function highlight(rendered: Rendered, hits: { hit: SearchHit; current: boolean }[]): Set<number> {

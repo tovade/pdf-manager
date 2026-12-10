@@ -56,7 +56,11 @@ export const useUi = create<UiState>()(
       setView: (view) => set({ view, activeTab: LIBRARY_TAB }),
       setViewMode: (viewMode) => set({ viewMode }),
       setSearch: (search) => set({ search }),
-      setSidebarWidth: (width) => set({ sidebarWidth: clampSidebar(width) }),
+      setSidebarWidth: (width) =>
+        set((s) => {
+          const next = clampSidebar(width);
+          return next === s.sidebarWidth ? s : { sidebarWidth: next };
+        }),
       setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
       openDocument: (id) =>
         set((s) => ({
@@ -66,6 +70,7 @@ export const useUi = create<UiState>()(
       closeDocument: (id) =>
         set((s) => {
           const idx = s.openDocs.indexOf(id);
+          if (idx === -1 && s.activeTab !== id) return s;
           const openDocs = s.openDocs.filter((d) => d !== id);
           let activeTab = s.activeTab;
           if (activeTab === id) {
@@ -75,7 +80,9 @@ export const useUi = create<UiState>()(
         }),
       closeDocuments: (ids) =>
         set((s) => {
-          const openDocs = s.openDocs.filter((d) => !ids.includes(d));
+          const drop = new Set(ids);
+          if (!s.openDocs.some((d) => drop.has(d)) && !drop.has(s.activeTab)) return s;
+          const openDocs = s.openDocs.filter((d) => !drop.has(d));
           const activeTab = openDocs.includes(s.activeTab) ? s.activeTab : LIBRARY_TAB;
           return { openDocs, activeTab };
         }),

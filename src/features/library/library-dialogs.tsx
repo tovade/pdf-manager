@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightIcon, TriangleAlertIcon } from "lucide-react";
 import { useDeferredValue, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -25,17 +26,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cancelSaves } from "@/features/annotations/autosave";
 import { useAnnotationStore } from "@/features/annotations/store";
+import { forgetHistory } from "@/features/history/timeline";
+import { forgetSearch } from "@/features/text/search-store";
 import { errorMessage } from "@/lib/api";
 import { patternTokens, previewBatch } from "@/lib/batch-rename";
 import { t } from "@/lib/i18n";
-import { useBatchRename, useDeleteDocuments, useDocuments } from "@/lib/queries";
+import { queryKeys, useBatchRename, useDeleteDocuments, useDocuments } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLibraryActions } from "@/stores/library-actions";
 import { useSelection } from "@/stores/selection";
 import { useUi } from "@/stores/ui";
+import { useViewerStore } from "@/stores/viewer";
 
 function DeleteDialog({ ids }: { ids: string[] }) {
   const close = useLibraryActions((s) => s.closeDialog);
+  const qc = useQueryClient();
   const { data: docs } = useDocuments();
   const del = useDeleteDocuments();
   const names = useMemo(() => {
@@ -50,6 +55,10 @@ function DeleteDialog({ ids }: { ids: string[] }) {
         useUi.getState().closeDocuments(ids);
         cancelSaves(ids);
         useAnnotationStore.getState().forget(ids);
+        forgetHistory(ids);
+        forgetSearch(ids);
+        useViewerStore.getState().forget(ids);
+        for (const id of ids) qc.removeQueries({ queryKey: queryKeys.annotations(id) });
         useSelection.getState().clear();
         toast.success(
           names.length === 1
@@ -110,7 +119,8 @@ function BatchRenameDialog({ ids }: { ids: string[] }) {
   const findId = useId();
   const replaceId = useId();
 
-  const opts = useDeferredValue({ pattern, start, find, replace });
+  const rawOpts = useMemo(() => ({ pattern, start, find, replace }), [pattern, start, find, replace]);
+  const opts = useDeferredValue(rawOpts);
   const { items, others } = useMemo(() => {
     const byId = new Map((docs ?? []).map((d) => [d.id, d]));
     const set = new Set(ids);

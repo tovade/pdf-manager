@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 
 import { commands } from "@/lib/api";
 import type { PageInfo } from "@/features/viewer/pdf";
@@ -16,6 +16,7 @@ import { bindFormStorage } from "./storage";
 import { useFormStore } from "./store";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const LOAD_BATCH = 8;
 
 /** Pages (0-based) that have form fields, from pdf.js's field index. */
 async function pagesWithFields(pdf: PDFDocumentProxy): Promise<number[]> {
@@ -46,17 +47,27 @@ export async function loadFormFields(
 ): Promise<{ fields: FormField[]; resets: ResetButton[] }> {
   const parsed: ParsedWidget[] = [];
   const resets: ResetButton[] = [];
-  for (const index of await pagesWithFields(pdf)) {
-    const info = pages[index];
-    if (!info) continue;
-    const page = await pdf.getPage(index + 1);
-    const annotations: unknown[] = await page.getAnnotations({ intent: "display" });
-    for (const raw of annotations) {
-      const box = { view: info.view, rotation: info.rotation };
-      const widget = parseWidget(raw, index, box);
-      if (widget) parsed.push(widget);
-      const reset = parseResetButton(raw, index, box);
-      if (reset) resets.push(reset);
+  const indices = await pagesWithFields(pdf);
+  for (let start = 0; start < indices.length; start += LOAD_BATCH) {
+    const batch = indices.slice(start, start + LOAD_BATCH);
+    const loaded = await Promise.all(
+      batch.map(async (index) => {
+        const info = pages[index];
+        if (!info) return null;
+        const page = await pdf.getPage(index + 1);
+        const annotations: unknown[] = await page.getAnnotations({ intent: "display" });
+        return { index, info, annotations };
+      }),
+    );
+    for (const entry of loaded) {
+      if (!entry) continue;
+      const box = { view: entry.info.view, rotation: entry.info.rotation };
+      for (const raw of entry.annotations) {
+        const widget = parseWidget(raw, entry.index, box);
+        if (widget) parsed.push(widget);
+        const reset = parseResetButton(raw, entry.index, box);
+        if (reset) resets.push(reset);
+      }
     }
   }
   return { fields: groupFields(parsed), resets };
@@ -64,18 +75,16 @@ export async function loadFormFields(
 
 /**
  * Loads the document's form fields and saved values into the form store (once per session)
- * and connects them to pdf.js. Returns a key that changes whenever pages must re-render to
- * show changed values.
+ * and connects them to pdf.js. Returns per-page render revisions that change only for pages
+ * whose displayed form values changed.
  */
 export function useDocumentForms(
   docId: string,
   pdf: PDFDocumentProxy | null,
   pages: readonly PageInfo[] | null,
-): string {
+): Readonly<Record<number, number>> | undefined {
   const loaded = useFormStore((s) => s.docs[docId] !== undefined);
-  const revision = useFormStore((s) => s.docs[docId]?.revision ?? -1);
-  const display = useFormStore((s) => s.docs[docId]?.display);
-  const hasFields = useFormStore((s) => (s.docs[docId]?.fields.length ?? 0) > 0);
+  const pageRevisions = useFormStore((s) => s.docs[docId]?.pageRevisions);
   useEffect(() => (pdf ? bindFormStorage(docId, pdf) : undefined), [docId, pdf]);
   useEffect(() => {
     if (loaded || !pdf || !pages) return;
@@ -94,7 +103,5 @@ export function useDocumentForms(
       run.cancelled = true;
     };
   }, [docId, pdf, pages, loaded]);
-  // Formatted values can change without a revision bump (computed after a change).
-  const displayKey = useMemo(() => JSON.stringify(display ?? {}), [display]);
-  return hasFields ? `${String(revision)}:${displayKey}` : "";
+  return pageRevisions;
 }

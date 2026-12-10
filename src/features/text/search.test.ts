@@ -57,4 +57,16 @@ describe("search", () => {
     expect(hasText(buildPageText([{ str: " ", hasEOL: true }]))).toBe(false);
     expect(hasText(buildPageText([{ str: "x" }]))).toBe(true);
   });
+
+  it("handles empty runs and repeated cached searches accurately", () => {
+    const page = buildPageText([{ str: "" }, { str: "Hello", hasEOL: true }, { str: "" }, { str: "Café" }]);
+    const p1 = queryPattern("hello");
+    const p2 = queryPattern("cafe");
+    const m1 = p1 ? findInPage(page, p1) : [];
+    const m2 = p2 ? findInPage(page, p2) : [];
+    expect(m1).toEqual([{ start: 0, end: 5 }]);
+    expect(m2).toEqual([{ start: 6, end: 10 }]);
+    expect(m1[0] ? matchRanges(page, m1[0]) : []).toEqual([{ run: 1, from: 0, to: 5 }]);
+    expect(m2[0] ? matchRanges(page, m2[0]) : []).toEqual([{ run: 3, from: 0, to: 4 }]);
+  });
 });

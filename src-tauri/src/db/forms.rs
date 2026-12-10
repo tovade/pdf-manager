@@ -92,8 +92,9 @@ fn validate(v: &FormFieldValue) -> AppResult<()> {
 }
 
 pub fn list(conn: &Connection, document_id: &str) -> AppResult<Vec<FormFieldValue>> {
-    let mut stmt =
-        conn.prepare("SELECT data FROM form_values WHERE document_id = ?1 ORDER BY field_name")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT data FROM form_values WHERE document_id = ?1 ORDER BY field_name",
+    )?;
     let rows = stmt.query_map([document_id], |r| r.get::<_, String>(0))?;
     let mut out = Vec::new();
     for row in rows {
@@ -115,24 +116,40 @@ pub fn replace_all(
         validate(v)?;
     }
     let tx = conn.unchecked_transaction()?;
-    tx.execute(
-        "DELETE FROM form_values WHERE document_id = ?1",
-        [document_id],
-    )?;
-    let now = now_ms();
-    for v in values {
-        tx.execute(
-            "INSERT OR REPLACE INTO form_values (document_id, field_name, data, updated_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![document_id, v.field_name, serde_json::to_string(v)?, now],
-        )?;
-    }
+    replace_all_in_tx(&tx, document_id, values)?;
     tx.commit()?;
     Ok(())
 }
 
+/// Same as `replace_all`, when the caller is already inside a transaction.
+pub fn replace_all_in_tx(
+    tx: &Connection,
+    document_id: &str,
+    values: &[FormFieldValue],
+) -> AppResult<()> {
+    for v in values {
+        validate(v)?;
+    }
+    tx.prepare_cached("DELETE FROM form_values WHERE document_id = ?1")?
+        .execute([document_id])?;
+    let now = now_ms();
+    let mut stmt = tx.prepare_cached(
+        "INSERT OR REPLACE INTO form_values (document_id, field_name, data, updated_at)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for v in values {
+        stmt.execute(params![
+            document_id,
+            v.field_name,
+            serde_json::to_string(v)?,
+            now
+        ])?;
+    }
+    Ok(())
+}
+
 pub fn list_all_raw(conn: &Connection) -> AppResult<Vec<RawFormValue>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT document_id, field_name, data, updated_at FROM form_values
          ORDER BY document_id, field_name",
     )?;
@@ -147,13 +164,29 @@ pub fn list_all_raw(conn: &Connection) -> AppResult<Vec<RawFormValue>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+pub fn list_raw_for_document(conn: &Connection, document_id: &str) -> AppResult<Vec<RawFormValue>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT document_id, field_name, data, updated_at FROM form_values
+         WHERE document_id = ?1 ORDER BY field_name",
+    )?;
+    let rows = stmt.query_map([document_id], |r| {
+        Ok(RawFormValue {
+            document_id: r.get(0)?,
+            field_name: r.get(1)?,
+            data: r.get(2)?,
+            updated_at: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Inserts the row unless that field already has a saved value (local values win).
 pub fn insert_raw_if_absent(conn: &Connection, v: &RawFormValue) -> AppResult<bool> {
-    let changed = conn.execute(
+    let mut stmt = conn.prepare_cached(
         "INSERT OR IGNORE INTO form_values (document_id, field_name, data, updated_at)
          VALUES (?1, ?2, ?3, ?4)",
-        params![v.document_id, v.field_name, v.data, v.updated_at],
     )?;
+    let changed = stmt.execute(params![v.document_id, v.field_name, v.data, v.updated_at])?;
     Ok(changed > 0)
 }
 

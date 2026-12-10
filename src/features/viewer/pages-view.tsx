@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -19,6 +20,7 @@ import {
   clampZoom,
   CSS_PER_PT,
   fitZoom,
+  maxPageWidth,
   PAGE_PADDING,
   pageAt,
   pageOffsets,
@@ -54,11 +56,11 @@ interface PagesViewProps {
   onPositionChange: (page: number, fraction: number) => void;
   /** Renders the overlay for a page (annotations). */
   renderOverlay?: (index: number, info: PageInfo, zoom: number) => ReactNode;
-  /** Changes when form values change, so pages re-render to show them. */
-  renderKey?: string;
+  /** Per-page form revision counters: only pages whose entry bumps re-render. */
+  pageRevisions?: Readonly<Record<number, number>>;
 }
 
-export function PagesView({
+export const PagesView = memo(function PagesView({
   pdf,
   pages,
   zoom: requestedZoom,
@@ -69,13 +71,14 @@ export function PagesView({
   onEffectiveZoom,
   onPositionChange,
   renderOverlay,
-  renderKey,
+  pageRevisions,
 }: PagesViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { width, height } = useElementSize(scrollRef);
   const zoom = fit && width > 0 ? fitZoom(fit, pages, width, height) : requestedZoom;
   const { offsets, total } = useMemo(() => pageOffsets(pages, zoom), [pages, zoom]);
-  const contentWidth = Math.max(...pages.map((p) => p.width)) * CSS_PER_PT * zoom + PAGE_PADDING * 2;
+  const maxWidth = useMemo(() => maxPageWidth(pages), [pages]);
+  const contentWidth = maxWidth * CSS_PER_PT * zoom + PAGE_PADDING * 2;
 
   const [range, setRange] = useState<[number, number]>([0, Math.min(pages.length - 1, 2)]);
   const anchorRef = useRef<ScrollAnchor>({ page: initial.page, fraction: initial.fraction, viewportY: 0 });
@@ -91,7 +94,7 @@ export function PagesView({
     const first = Math.max(0, pageAt(offsets, top) - OVERSCAN);
     const last = Math.min(pages.length - 1, pageAt(offsets, top + el.clientHeight) + OVERSCAN);
     setRange((r) => (r[0] === first && r[1] === last ? r : [first, last]));
-    anchorRef.current = anchorAt(pages, zoom, top, 0);
+    anchorRef.current = anchorAt(pages, zoom, top, 0, offsets);
     // "Current page" = the one under a line 40% down the viewport.
     onPositionChange(pageAt(offsets, top + el.clientHeight * 0.4), anchorRef.current.fraction);
   }, [offsets, pages, zoom, onPositionChange]);
@@ -104,13 +107,13 @@ export function PagesView({
       const anchor = pendingAnchor.current ?? anchorRef.current;
       const prevWidth = el.scrollWidth - el.clientWidth;
       const hFraction = prevWidth > 0 ? el.scrollLeft / prevWidth : 0.5;
-      el.scrollTop = scrollTopFor(pages, zoom, anchor);
+      el.scrollTop = scrollTopFor(pages, zoom, anchor, offsets);
       el.scrollLeft = hFraction * (el.scrollWidth - el.clientWidth);
       pendingAnchor.current = null;
       lastZoom.current = zoom;
     }
     updateRange();
-  }, [zoom, width, pages, updateRange]);
+  }, [zoom, width, pages, offsets, updateRange]);
 
   // Ctrl/⌘ + wheel (and trackpad pinch, which arrives as ctrl+wheel) zooms around the pointer.
   useEffect(() => {
@@ -120,13 +123,13 @@ export function PagesView({
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
-      pendingAnchor.current = anchorAt(pages, zoom, el.scrollTop, e.clientY - rect.top);
+      pendingAnchor.current = anchorAt(pages, zoom, el.scrollTop, e.clientY - rect.top, offsets);
       const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.002));
       onZoomRequest(clampZoom(Math.round(zoom * factor * 100) / 100));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [pages, zoom, onZoomRequest]);
+  }, [pages, zoom, offsets, onZoomRequest]);
 
   useImperativeHandle(
     apiRef,
@@ -140,7 +143,7 @@ export function PagesView({
         const el = scrollRef.current;
         if (!el) return;
         const page = Math.max(0, Math.min(pages.length - 1, index));
-        const top = scrollTopFor(pages, zoom, { page, fraction, viewportY: el.clientHeight / 3 });
+        const top = scrollTopFor(pages, zoom, { page, fraction, viewportY: el.clientHeight / 3 }, offsets);
         el.scrollTo({ top, behavior: "instant" });
       },
       focus: () => scrollRef.current?.focus({ preventScroll: true }),
@@ -155,9 +158,14 @@ export function PagesView({
     if (!info || top === undefined) continue;
     items.push(
       <div key={i} className="absolute inset-x-0" style={{ top }}>
-        <PageView pdf={pdf} index={i} info={info} zoom={zoom} renderKey={renderKey}>
-          {renderOverlay?.(i, info, zoom)}
-        </PageView>
+        <PageView
+          pdf={pdf}
+          index={i}
+          info={info}
+          zoom={zoom}
+          renderKey={pageRevisions?.[i] ?? 0}
+          renderOverlay={renderOverlay}
+        />
       </div>,
     );
   }
@@ -176,4 +184,4 @@ export function PagesView({
       </div>
     </div>
   );
-}
+});

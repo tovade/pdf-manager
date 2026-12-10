@@ -161,11 +161,11 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
 /// Persists a new order. `ids` lists categories in their new order.
 pub fn reorder(conn: &mut Connection, ids: &[String]) -> AppResult<()> {
     let tx = conn.transaction()?;
-    for (i, id) in ids.iter().enumerate() {
-        tx.execute(
-            "UPDATE categories SET sort_order = ?2 WHERE id = ?1",
-            params![id, i as i64],
-        )?;
+    {
+        let mut stmt = tx.prepare_cached("UPDATE categories SET sort_order = ?2 WHERE id = ?1")?;
+        for (i, id) in ids.iter().enumerate() {
+            stmt.execute(params![id, i as i64])?;
+        }
     }
     tx.commit()?;
     Ok(())

@@ -25,6 +25,9 @@ use std::collections::HashMap;
 pub type CharBox = (char, [f32; 4]);
 
 const IDLE_CLOSE: Duration = Duration::from_secs(4);
+/// Maximum open PDFs cached on the worker thread (keeps an active OCR/viewer document warm
+/// even while thumbnails for other documents render, while keeping Windows handles bounded).
+const MAX_CACHED_DOCS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProbeInfo {
@@ -130,6 +133,16 @@ impl PdfWorker {
             .spawn(move || run(library_path, rx))
             .expect("failed to spawn pdfium thread");
         Self { tx }
+    }
+
+    /// PDFium can only be initialized once per process, so tests share one worker thread.
+    #[cfg(test)]
+    pub fn shared() -> Self {
+        static WORKER: std::sync::OnceLock<PdfWorker> = std::sync::OnceLock::new();
+        let worker = WORKER.get_or_init(|| Self::spawn(super::library_path(None)));
+        Self {
+            tx: worker.tx.clone(),
+        }
     }
 
     fn call<T>(&self, make: impl FnOnce(mpsc::Sender<AppResult<T>>) -> Job) -> AppResult<T> {
@@ -315,6 +328,29 @@ fn pdf_err(e: PdfiumError) -> AppError {
     AppError::Pdf(e.to_string())
 }
 
+fn get_cached<'a, 'c>(
+    pdfium: &'a Pdfium,
+    cache: &'c mut Vec<(PathBuf, PdfDocument<'a>)>,
+    path: &Path,
+) -> AppResult<&'c PdfDocument<'a>> {
+    if let Some(pos) = cache.iter().position(|(p, _)| p == path) {
+        let last = cache.len() - 1;
+        if pos != last {
+            let entry = cache.remove(pos);
+            cache.push(entry);
+        }
+        return Ok(&cache.last().expect("cache non-empty").1);
+    }
+    if cache.len() >= MAX_CACHED_DOCS {
+        cache.remove(0);
+    }
+    let doc = pdfium
+        .load_pdf_from_file(path, None)
+        .map_err(map_load_error)?;
+    cache.push((path.to_path_buf(), doc));
+    Ok(&cache.last().expect("cache populated above").1)
+}
+
 fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
     let pdfium = match Pdfium::bind_to_library(&library_path) {
         Ok(bindings) => Ok(Pdfium::new(bindings)),
@@ -355,19 +391,19 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
         }
     };
 
-    let mut cache: Option<(PathBuf, PdfDocument<'_>)> = None;
+    let mut cache: Vec<(PathBuf, PdfDocument<'_>)> = Vec::with_capacity(MAX_CACHED_DOCS);
     loop {
         let job = match rx.recv_timeout(IDLE_CLOSE) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => {
-                cache = None;
+                cache.clear();
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
         match job {
             Job::Release { reply } => {
-                cache = None;
+                cache.clear();
                 let _ = reply.send(());
             }
             #[cfg(test)]
@@ -382,7 +418,11 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 let _ = reply.send(result);
             }
             Job::Probe { path, reply } => {
-                // Probing is one-off (imports); don't cache.
+                // Probing is one-off (imports, changed external files) and must see the file
+                // as it is now, so never reuse a cached handle; don't cache either. A probe
+                // means the file is being (re)validated, so drop any older handle to it too,
+                // or later thumbnails/OCR would render the previous contents.
+                cache.retain(|(p, _)| p != &path);
                 let result = pdfium
                     .load_pdf_from_file(&path, None)
                     .map_err(map_load_error)
@@ -403,18 +443,9 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 width,
                 reply,
             } => {
-                if cache.as_ref().is_none_or(|(p, _)| p != &path) {
-                    cache = None;
-                    match pdfium.load_pdf_from_file(&path, None) {
-                        Ok(doc) => cache = Some((path.clone(), doc)),
-                        Err(e) => {
-                            let _ = reply.send(Err(map_load_error(e)));
-                            continue;
-                        }
-                    }
-                }
-                let (_, doc) = cache.as_ref().expect("cache populated above");
-                let _ = reply.send(super::thumbs::render(doc, page, width));
+                let result = get_cached(pdfium, &mut cache, &path)
+                    .and_then(|doc| super::thumbs::render(doc, page, width));
+                let _ = reply.send(result);
             }
             Job::Export {
                 source,
@@ -424,9 +455,7 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 reply,
             } => {
                 // Exports load their own (mutable) copy.
-                if cache.as_ref().is_some_and(|(p, _)| p == &source) {
-                    cache = None;
-                }
+                cache.retain(|(p, _)| p != &source);
                 let result = super::export::export(pdfium, &source, &dest, &annotations, &forms);
                 let _ = reply.send(result);
             }
@@ -436,18 +465,9 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 force,
                 reply,
             } => {
-                if cache.as_ref().is_none_or(|(p, _)| p != &path) {
-                    cache = None;
-                    match pdfium.load_pdf_from_file(&path, None) {
-                        Ok(doc) => cache = Some((path.clone(), doc)),
-                        Err(e) => {
-                            let _ = reply.send(Err(map_load_error(e)));
-                            continue;
-                        }
-                    }
-                }
-                let (_, doc) = cache.as_ref().expect("cache populated above");
-                let _ = reply.send(super::ocr_layer::render_page(doc, page, force));
+                let result = get_cached(pdfium, &mut cache, &path)
+                    .and_then(|doc| super::ocr_layer::render_page(doc, page, force));
+                let _ = reply.send(result);
             }
             Job::AddTextLayer {
                 source,
@@ -455,6 +475,8 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 pages,
                 reply,
             } => {
+                // `RenderForOcr` just cached `source`; drop it before opening a mutable copy.
+                cache.retain(|(p, _)| p != &source);
                 let _ = reply.send(super::ocr_layer::add_text_layer(
                     pdfium, &source, &dest, &pages,
                 ));
@@ -537,9 +559,7 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 reply,
             } => {
                 // The fill opens its own copy; drop a cached handle on the same file first.
-                if cache.as_ref().is_some_and(|(p, _)| p == &source) {
-                    cache = None;
-                }
+                cache.retain(|(p, _)| p != &source);
                 let _ = reply.send(super::form_fill::fill(
                     pdfium, &source, &dest, &fills, flatten,
                 ));
@@ -552,12 +572,7 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 reply,
             } => {
                 // It opens the sources itself; release cached handles to them first.
-                if cache
-                    .as_ref()
-                    .is_some_and(|(p, _)| pages.iter().any(|x| &x.source == p))
-                {
-                    cache = None;
-                }
+                cache.retain(|(p, _)| !pages.iter().any(|x| &x.source == p));
                 let _ = reply.send(super::rearrange::organize(
                     pdfium, &pages, &fills, &tmp_dir, &dest,
                 ));

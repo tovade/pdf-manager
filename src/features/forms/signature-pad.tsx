@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from "react";
+import { useMemo, useRef, useState, type PointerEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -28,6 +28,15 @@ interface SignaturePadProps {
   onApply: (strokes: Stroke[]) => void;
 }
 
+function strokePath(
+  s: readonly (readonly [number, number, number])[],
+  height: number,
+  width: number,
+): string {
+  const pad = s.map(([x, y, p]): [number, number, number] => [x * PAD_WIDTH, y * height, p]);
+  return polygonPath(penOutline(pad, width));
+}
+
 /**
  * Draw a signature for a signature field. Visual only: it's drawn into the field like ink,
  * not a certified (cryptographic) digital signature.
@@ -38,6 +47,7 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
     initial.map((s) => s.map((p) => [p[0], p[1], p[2]])),
   );
   const [current, setCurrent] = useState<Stroke | null>(null);
+  const drawingRef = useRef(false);
 
   const point = (e: PointerEvent<SVGSVGElement>): [number, number, number] => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -50,9 +60,11 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
   };
 
   const width = height * SIGNATURE_WIDTH;
-  const toPad = (s: readonly (readonly [number, number, number])[]) =>
-    s.map(([x, y, p]): [number, number, number] => [x * PAD_WIDTH, y * height, p]);
-  const all = current ? [...strokes, current] : strokes;
+  const completedPaths = useMemo(
+    () => strokes.map((s) => strokePath(s, height, width)),
+    [strokes, height, width],
+  );
+  const currentPath = current ? strokePath(current, height, width) : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -71,17 +83,21 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
           style={{ cursor: "crosshair", maxWidth: "100%" }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
+            drawingRef.current = true;
             setCurrent([point(e)]);
           }}
           onPointerMove={(e) => {
+            if (!drawingRef.current) return;
             const p = point(e);
             setCurrent((c) => (c ? [...c, p] : c));
           }}
           onPointerUp={() => {
+            drawingRef.current = false;
             if (current) setStrokes((s) => [...s, current]);
             setCurrent(null);
           }}
           onPointerCancel={() => {
+            drawingRef.current = false;
             setCurrent(null);
           }}
         >
@@ -93,9 +109,10 @@ export function SignaturePad({ open, onOpenChange, aspect, initial, onApply }: S
             stroke="#d1d5db"
             strokeDasharray="4 4"
           />
-          {all.map((s, i) => (
-            <path key={i} d={polygonPath(penOutline(toPad(s), width))} fill="#111827" />
+          {completedPaths.map((d, i) => (
+            <path key={i} d={d} fill="#111827" />
           ))}
+          {currentPath && <path d={currentPath} fill="#111827" />}
         </svg>
         <DialogFooter className="sm:justify-between">
           <div className="flex gap-2">

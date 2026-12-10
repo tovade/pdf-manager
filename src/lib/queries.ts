@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { toast } from "sonner";
 
 import { commands, errorMessage, type Category, type CategoryInput, type Document } from "@/lib/api";
@@ -38,7 +39,12 @@ export function useDocument(id: string): { doc: Document | undefined; settled: b
 export function useAllDocumentsById(): Map<string, Document> {
   const { data: docs } = useDocuments();
   const { data: external } = useExternalDocuments();
-  return new Map([...(docs ?? []), ...(external ?? [])].map((d) => [d.id, d]));
+  return useMemo(() => {
+    const map = new Map<string, Document>();
+    if (docs) for (const d of docs) map.set(d.id, d);
+    if (external) for (const d of external) map.set(d.id, d);
+    return map;
+  }, [docs, external]);
 }
 
 export function useCategories() {

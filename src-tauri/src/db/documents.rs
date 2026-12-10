@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -78,8 +80,13 @@ impl DocumentRow {
 
     pub fn into_dto(self, paths: &Paths) -> Document {
         let file = self.source_file(paths);
+        let missing = !file.is_file();
+        self.into_dto_with_missing(file, missing)
+    }
+
+    fn into_dto_with_missing(self, file: PathBuf, missing: bool) -> Document {
         Document {
-            missing: !file.is_file(),
+            missing,
             path: file.to_string_lossy().into_owned(),
             external: self.is_external(),
             format: self.format(),
@@ -97,8 +104,41 @@ impl DocumentRow {
     }
 }
 
-const COLUMNS: &str = "id, display_name, file_name, name_key, hash, page_count, category_id, \
-                       size_bytes, parent_document_id, created_at, updated_at, external_path,                        external_hash";
+/// Converts a batch of library document rows to DTOs using a single directory scan of
+/// `paths.library` instead of issuing N individual `stat` syscalls. Entries not matching
+/// an exact regular file name fall back to `file.is_file()` (preserving symlink and
+/// case-insensitive filesystem semantics).
+pub fn into_dtos(rows: Vec<DocumentRow>, paths: &Paths) -> Vec<Document> {
+    let existing: HashSet<OsString> = std::fs::read_dir(&paths.library)
+        .ok()
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .map(|e| e.file_name())
+                .collect()
+        })
+        .unwrap_or_default();
+    rows.into_iter()
+        .map(|r| {
+            let file = r.source_file(paths);
+            let missing =
+                if !r.is_external() && existing.contains(std::ffi::OsStr::new(&r.file_name)) {
+                    false
+                } else {
+                    !file.is_file()
+                };
+            r.into_dto_with_missing(file, missing)
+        })
+        .collect()
+}
+
+macro_rules! doc_columns {
+    () => {
+        "id, display_name, file_name, name_key, hash, page_count, category_id, \
+         size_bytes, parent_document_id, created_at, updated_at, external_path, external_hash"
+    };
+}
 
 fn row_to_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentRow> {
     Ok(DocumentRow {
@@ -119,31 +159,38 @@ fn row_to_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentRow> {
 }
 
 pub fn list(conn: &Connection) -> AppResult<Vec<DocumentRow>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM documents WHERE external_path IS NULL          ORDER BY display_name COLLATE NOCASE"
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT ",
+        doc_columns!(),
+        " FROM documents WHERE external_path IS NULL ORDER BY display_name COLLATE NOCASE"
     ))?;
     let rows = stmt.query_map([], row_to_document)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub fn get(conn: &Connection, id: &str) -> AppResult<DocumentRow> {
-    conn.query_row(
-        &format!("SELECT {COLUMNS} FROM documents WHERE id = ?1"),
-        [id],
-        row_to_document,
-    )
-    .optional()?
-    .ok_or_else(|| AppError::NotFound("Document not found".into()))
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT ",
+        doc_columns!(),
+        " FROM documents WHERE id = ?1"
+    ))?;
+    stmt.query_row([id], row_to_document)
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Document not found".into()))
+}
+
+pub fn exists(conn: &Connection, id: &str) -> AppResult<bool> {
+    let mut stmt = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1)")?;
+    Ok(stmt.query_row([id], |r| r.get(0))?)
 }
 
 pub fn find_by_hash(conn: &Connection, hash: &str) -> AppResult<Option<DocumentRow>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM documents WHERE hash = ?1"),
-            [hash],
-            row_to_document,
-        )
-        .optional()?)
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT ",
+        doc_columns!(),
+        " FROM documents WHERE hash = ?1"
+    ))?;
+    Ok(stmt.query_row([hash], row_to_document).optional()?)
 }
 
 pub fn name_key_taken(
@@ -151,32 +198,33 @@ pub fn name_key_taken(
     name_key: &str,
     exclude_id: Option<&str>,
 ) -> AppResult<bool> {
-    Ok(conn.query_row(
+    let mut stmt = conn.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM documents WHERE name_key = ?1 AND id IS NOT ?2)",
-        params![name_key, exclude_id],
-        |r| r.get(0),
-    )?)
+    )?;
+    Ok(stmt.query_row(params![name_key, exclude_id], |r| r.get(0))?)
 }
 
 pub fn insert(conn: &Connection, row: &DocumentRow) -> AppResult<()> {
-    conn.execute(
-        &format!("INSERT INTO documents ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
-        params![
-            row.id,
-            row.display_name,
-            row.file_name,
-            row.name_key,
-            row.hash,
-            row.page_count,
-            row.category_id,
-            row.size_bytes,
-            row.parent_document_id,
-            row.created_at,
-            row.updated_at,
-            row.external_path,
-            row.external_hash
-        ],
-    )?;
+    let mut stmt = conn.prepare_cached(concat!(
+        "INSERT INTO documents (",
+        doc_columns!(),
+        ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+    ))?;
+    stmt.execute(params![
+        row.id,
+        row.display_name,
+        row.file_name,
+        row.name_key,
+        row.hash,
+        row.page_count,
+        row.category_id,
+        row.size_bytes,
+        row.parent_document_id,
+        row.created_at,
+        row.updated_at,
+        row.external_path,
+        row.external_hash
+    ])?;
     Ok(())
 }
 
@@ -187,10 +235,10 @@ pub fn update_name(
     file_name: &str,
     name_key: &str,
 ) -> AppResult<()> {
-    let changed = conn.execute(
+    let mut stmt = conn.prepare_cached(
         "UPDATE documents SET display_name = ?2, file_name = ?3, name_key = ?4, updated_at = ?5 WHERE id = ?1",
-        params![id, display_name, file_name, name_key, now_ms()],
     )?;
+    let changed = stmt.execute(params![id, display_name, file_name, name_key, now_ms()])?;
     if changed == 0 {
         return Err(AppError::NotFound("Document not found".into()));
     }
@@ -204,11 +252,13 @@ pub fn set_category(
 ) -> AppResult<()> {
     let tx = conn.transaction()?;
     let now = now_ms();
-    for id in ids {
-        tx.execute(
+    {
+        let mut stmt = tx.prepare_cached(
             "UPDATE documents SET category_id = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, category_id, now],
         )?;
+        for id in ids {
+            stmt.execute(params![id, category_id, now])?;
+        }
     }
     tx.commit()?;
     Ok(())
@@ -221,15 +271,27 @@ pub fn set_timestamps(
     created_at: i64,
     updated_at: i64,
 ) -> AppResult<()> {
-    conn.execute(
-        "UPDATE documents SET created_at = ?2, updated_at = ?3 WHERE id = ?1",
-        params![id, created_at, updated_at],
-    )?;
+    let mut stmt =
+        conn.prepare_cached("UPDATE documents SET created_at = ?2, updated_at = ?3 WHERE id = ?1")?;
+    stmt.execute(params![id, created_at, updated_at])?;
     Ok(())
 }
 
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
-    conn.execute("DELETE FROM documents WHERE id = ?1", [id])?;
+    let mut stmt = conn.prepare_cached("DELETE FROM documents WHERE id = ?1")?;
+    stmt.execute([id])?;
+    Ok(())
+}
+
+pub fn delete_many(conn: &mut Connection, ids: &[String]) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached("DELETE FROM documents WHERE id = ?1")?;
+        for id in ids {
+            stmt.execute([id])?;
+        }
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -241,21 +303,22 @@ pub fn external_sentinels(id: &str) -> (String, String) {
 
 /// External documents currently open (not part of the library).
 pub fn list_external(conn: &Connection) -> AppResult<Vec<DocumentRow>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM documents WHERE external_path IS NOT NULL ORDER BY created_at"
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT ",
+        doc_columns!(),
+        " FROM documents WHERE external_path IS NOT NULL ORDER BY created_at"
     ))?;
     let rows = stmt.query_map([], row_to_document)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub fn find_external_by_path(conn: &Connection, path: &str) -> AppResult<Option<DocumentRow>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM documents WHERE external_path = ?1"),
-            [path],
-            row_to_document,
-        )
-        .optional()?)
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT ",
+        doc_columns!(),
+        " FROM documents WHERE external_path = ?1"
+    ))?;
+    Ok(stmt.query_row([path], row_to_document).optional()?)
 }
 
 /// Updates an external document after its file changed on disk.

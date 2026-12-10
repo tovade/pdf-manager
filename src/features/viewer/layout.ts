@@ -28,7 +28,18 @@ export function zoomIn(z: number): number {
 }
 
 export function zoomOut(z: number): number {
-  return [...ZOOM_STEPS].reverse().find((s) => s < z - 1e-3) ?? MIN_ZOOM;
+  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+    const s = ZOOM_STEPS[i];
+    if (s !== undefined && s < z - 1e-3) return s;
+  }
+  return MIN_ZOOM;
+}
+
+/** Width (in PDF points) of the widest page, or 0 for an empty list. */
+export function maxPageWidth(pages: readonly PageSize[]): number {
+  let maxW = 0;
+  for (const p of pages) if (p.width > maxW) maxW = p.width;
+  return maxW;
 }
 
 /** Zoom that fits the widest page (or the tallest page, for "page") into the viewport. */
@@ -39,7 +50,7 @@ export function fitZoom(
   viewportH: number,
 ): number {
   if (!pages.length || viewportW <= 0) return 1;
-  const maxW = Math.max(...pages.map((p) => p.width));
+  const maxW = maxPageWidth(pages);
   const byWidth = (viewportW - PAGE_PADDING * 2) / (maxW * CSS_PER_PT);
   if (mode === "width") return clampZoom(byWidth);
   const first = pages[0] ?? { width: 1, height: 1 };
@@ -84,8 +95,9 @@ export function anchorAt(
   zoom: number,
   scrollTop: number,
   viewportY: number,
+  precomputedOffsets?: readonly number[],
 ): ScrollAnchor {
-  const { offsets } = pageOffsets(pages, zoom);
+  const offsets = precomputedOffsets ?? pageOffsets(pages, zoom).offsets;
   const y = scrollTop + viewportY;
   const page = pageAt(offsets, y);
   const height = (pages[page]?.height ?? 1) * CSS_PER_PT * zoom;
@@ -94,8 +106,13 @@ export function anchorAt(
 }
 
 /** scrollTop that puts `anchor` back at the same viewport position at a new zoom. */
-export function scrollTopFor(pages: readonly PageSize[], zoom: number, anchor: ScrollAnchor): number {
-  const { offsets } = pageOffsets(pages, zoom);
+export function scrollTopFor(
+  pages: readonly PageSize[],
+  zoom: number,
+  anchor: ScrollAnchor,
+  precomputedOffsets?: readonly number[],
+): number {
+  const offsets = precomputedOffsets ?? pageOffsets(pages, zoom).offsets;
   const height = (pages[anchor.page]?.height ?? 0) * CSS_PER_PT * zoom;
   return Math.max(0, (offsets[anchor.page] ?? 0) + anchor.fraction * height - anchor.viewportY);
 }

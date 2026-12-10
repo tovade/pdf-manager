@@ -6,7 +6,7 @@ import {
   MessageSquareTextIcon,
   SearchIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,7 @@ import { useDocument } from "@/lib/queries";
 import { useLibraryActions } from "@/stores/library-actions";
 import { isMac } from "@/stores/selection";
 import { LIBRARY_TAB, useUi } from "@/stores/ui";
-import { useDocView, useViewerStore } from "@/stores/viewer";
+import { DEFAULT_VIEW, useViewerStore } from "@/stores/viewer";
 
 import { ExportMenu } from "./export-menu";
 import { clampZoom, zoomIn, zoomOut, type FitMode } from "./layout";
@@ -128,13 +128,16 @@ function ExternalActions({ doc }: { doc: Document }) {
 export function Viewer({ docId }: { docId: string }) {
   const { doc, settled } = useDocument(docId);
   const pdfState = usePdfDocument(doc);
-  const view = useDocView(docId);
+  const viewZoom = useViewerStore((s) => (s.byDoc[docId] ?? DEFAULT_VIEW).zoom);
+  const viewFit = useViewerStore((s) => (s.byDoc[docId] ?? DEFAULT_VIEW).fit);
+  const showThumbnails = useViewerStore((s) => (s.byDoc[docId] ?? DEFAULT_VIEW).showThumbnails);
+  const showAnnotations = useViewerStore((s) => (s.byDoc[docId] ?? DEFAULT_VIEW).showAnnotations);
   const update = useViewerStore((s) => s.update);
   const closeDocument = useUi((s) => s.closeDocument);
   const isActive = useUi((s) => s.activeTab === docId);
   const api = useRef<PagesViewApi>(null);
-  const [page, setPage] = useState(view.page);
-  const [effectiveZoom, setEffectiveZoom] = useState(view.zoom);
+  const [page, setPage] = useState(() => (useViewerStore.getState().byDoc[docId] ?? DEFAULT_VIEW).page);
+  const [effectiveZoom, setEffectiveZoom] = useState(viewZoom);
   const saveTimer = useRef<number | undefined>(undefined);
   const pendingPosition = useRef<{ page: number; fraction: number } | null>(null);
 
@@ -193,13 +196,21 @@ export function Viewer({ docId }: { docId: string }) {
     update(docId, pendingPosition.current);
     pendingPosition.current = null;
   }, [ready, docId, update]);
-  const formKey = useDocumentForms(docId, ready ? pdfState.pdf : null, ready ? pdfState.pages : null);
+  const formPageRevisions = useDocumentForms(
+    docId,
+    ready ? pdfState.pdf : null,
+    ready ? pdfState.pages : null,
+  );
   const annotations = useDocumentAnnotations(docId);
   useAnnotationShortcuts(docId, isActive, ready ? pdfState.pages : NO_PAGES);
   // Leaving the document drops the annotation selection.
   useEffect(() => () => useAnnotationUi.getState().clear(), [docId]);
   const loadedPdf = ready ? pdfState.pdf : null;
   const loadedPages = ready ? pdfState.pages : NO_PAGES;
+  const initialPosition = useMemo(() => {
+    const v = loadedPdf ? (useViewerStore.getState().byDoc[docId] ?? DEFAULT_VIEW) : DEFAULT_VIEW;
+    return { page: v.page, fraction: v.fraction };
+  }, [docId, loadedPdf]);
   const navigateTo = useCallback((to: DocPosition) => {
     if (to.fraction > 0) api.current?.scrollToPoint(to.pageIndex, to.fraction);
     else api.current?.scrollToPage(to.pageIndex);
@@ -263,9 +274,9 @@ export function Viewer({ docId }: { docId: string }) {
         page={page}
         pageCount={pageCount}
         zoom={effectiveZoom}
-        fit={view.fit}
-        showThumbnails={view.showThumbnails}
-        onToggleThumbnails={() => update(docId, { showThumbnails: !view.showThumbnails })}
+        fit={viewFit}
+        showThumbnails={showThumbnails}
+        onToggleThumbnails={() => update(docId, { showThumbnails: !showThumbnails })}
         onGoToPage={goToPage}
         onZoom={setZoom}
         onZoomIn={doZoomIn}
@@ -277,8 +288,8 @@ export function Viewer({ docId }: { docId: string }) {
           <TooltipTrigger asChild>
             <Toggle
               size="sm"
-              pressed={view.showAnnotations}
-              onPressedChange={() => update(docId, { showAnnotations: !view.showAnnotations })}
+              pressed={showAnnotations}
+              onPressedChange={() => update(docId, { showAnnotations: !showAnnotations })}
               aria-label={t("annotations.panel.toggle")}
             >
               <MessageSquareTextIcon />
@@ -325,7 +336,7 @@ export function Viewer({ docId }: { docId: string }) {
       </ViewerToolbar>
       {/* Panels fit themselves to this area's width (container queries), not the window's. */}
       <div className="@container relative flex min-h-0 flex-1">
-        {ready && view.showThumbnails && (
+        {ready && showThumbnails && (
           <div className="hidden @lg:block">
             <ThumbnailRail doc={doc} pages={pdfState.pages} current={page} onSelect={goToPage} />
           </div>
@@ -345,14 +356,14 @@ export function Viewer({ docId }: { docId: string }) {
               apiRef={api}
               pdf={pdfState.pdf}
               pages={pdfState.pages}
-              zoom={view.zoom}
-              fit={view.fit}
-              initial={{ page: view.page, fraction: view.fraction }}
+              zoom={viewZoom}
+              fit={viewFit}
+              initial={initialPosition}
               onZoomRequest={setZoom}
               onEffectiveZoom={setEffectiveZoom}
               onPositionChange={onPositionChange}
               renderOverlay={renderOverlay}
-              renderKey={formKey}
+              pageRevisions={formPageRevisions}
             />
           ) : (
             <div
@@ -365,7 +376,7 @@ export function Viewer({ docId }: { docId: string }) {
             </div>
           )}
         </div>
-        {ready && view.showAnnotations && !annotations.loading && (
+        {ready && showAnnotations && !annotations.loading && (
           // Beside the pages when there's room, otherwise over them.
           <div className="absolute inset-y-0 right-0 z-20 max-w-full shadow-xl @3xl:static @3xl:shadow-none">
             <AnnotationsPanel docId={docId} pages={pages} onJump={jumpTo} />

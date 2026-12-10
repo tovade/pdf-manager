@@ -27,13 +27,14 @@ pub fn render(doc: &PdfDocument<'_>, page: u32, width: u32) -> AppResult<Vec<u8>
         .set_target_width(w)
         .set_maximum_height(w * 3)
         .set_clear_color(PdfColor::WHITE)
-        .render_form_data(true);
+        .render_form_data(true)
+        .limit_render_image_cache_size(true);
     let bitmap = page.render_with_config(&config).map_err(render_error)?;
-    let image = bitmap.as_image().map_err(render_error)?.to_rgb8();
+    let (img_w, img_h, rgb) = super::bitmap_to_rgb8(&bitmap)?;
 
     let mut out = Vec::with_capacity(32 * 1024);
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82)
-        .encode_image(&image)
+        .encode(&rgb, img_w, img_h, image::ExtendedColorType::Rgb8)
         .map_err(|e| AppError::Internal(format!("thumbnail encode failed: {e}")))?;
     Ok(out)
 }

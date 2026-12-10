@@ -19,8 +19,13 @@ export const useAutoLinkStore = create<AutoLinkStore>()((set) => ({
   pages: {},
   set: (key, links) =>
     set((s) => {
-      const rest = Object.fromEntries(Object.entries(s.pages).filter(([k]) => k !== key));
-      return { pages: links?.length ? { ...rest, [key]: links } : rest };
+      const has = key in s.pages;
+      if (!links?.length) {
+        if (!has) return s;
+        const { [key]: _removed, ...rest } = s.pages;
+        return { pages: rest };
+      }
+      return { pages: { ...s.pages, [key]: links } };
     }),
 }));
 

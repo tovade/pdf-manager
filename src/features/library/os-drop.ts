@@ -52,9 +52,11 @@ export function useOsFileDrop(onDrop: (paths: string[], categoryId: string | nul
               target: targetAt(payload.position.x, payload.position.y),
             });
             break;
-          case "over":
-            useOsDrag.setState({ target: targetAt(payload.position.x, payload.position.y) });
+          case "over": {
+            const target = targetAt(payload.position.x, payload.position.y);
+            if (target !== useOsDrag.getState().target) useOsDrag.setState({ target });
             break;
+          }
           case "drop": {
             const target = targetAt(payload.position.x, payload.position.y);
             useOsDrag.setState({ active: false, pdfCount: 0, target: undefined });

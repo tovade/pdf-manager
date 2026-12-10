@@ -3,32 +3,47 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { useSidebar } from "@/components/ui/sidebar";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, useUi } from "@/stores/ui";
+import { clampSidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, useUi } from "@/stores/ui";
 
 /** Drag handle on the sidebar's right edge. Arrow keys resize; double-click resets. */
 export function SidebarResizer() {
   const width = useUi((s) => s.sidebarWidth);
   const setWidth = useUi((s) => s.setSidebarWidth);
   const { open, isMobile } = useSidebar();
-  const start = useRef<{ x: number; width: number } | null>(null);
+  const drag = useRef<{
+    x: number;
+    width: number;
+    current: number;
+    wrapper: HTMLElement | null;
+  } | null>(null);
 
   if (!open || isMobile) return null;
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    start.current = { x: e.clientX, width };
+    const wrapper = e.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
+    drag.current = { x: e.clientX, width, current: width, wrapper };
     document.body.dataset.sidebarResizing = "";
     document.body.style.cursor = "col-resize";
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!start.current) return;
-    setWidth(start.current.width + e.clientX - start.current.x);
+    const s = drag.current;
+    if (!s) return;
+    const next = clampSidebar(s.width + e.clientX - s.x);
+    if (next === s.current) return;
+    s.current = next;
+    // Update the CSS variable and handle directly during drag; commit to persisted state once on release.
+    s.wrapper?.style.setProperty("--sidebar-width", `${String(next)}px`);
+    e.currentTarget.style.left = `${String(next - 3)}px`;
+    e.currentTarget.setAttribute("aria-valuenow", String(next));
   };
   const end = () => {
-    start.current = null;
+    const s = drag.current;
+    drag.current = null;
     delete document.body.dataset.sidebarResizing;
     document.body.style.cursor = "";
+    if (s && s.current !== s.width) setWidth(s.current);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 40 : 10;

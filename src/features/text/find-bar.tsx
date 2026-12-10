@@ -44,8 +44,8 @@ export function FindBar({ doc, pdf, currentPage, inputRef, onClose }: FindBarPro
     setDraft(search.query);
   }
 
-  // What the current results are for (reopening the bar keeps them; a new query searches).
-  const searchedFor = useRef(search.searched > 0 ? search.query : null);
+  // What the current results are for (reopening after a complete search keeps them; a new or interrupted query searches).
+  const searchedFor = useRef(search.total > 0 && search.searched >= search.total ? search.query : null);
   useEffect(() => {
     if (draft === searchedFor.current) return;
     const timer = window.setTimeout(

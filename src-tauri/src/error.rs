@@ -4,7 +4,7 @@
 use serde::Serialize;
 use specta::Type;
 
-#[derive(Debug, thiserror::Error, Serialize, Type)]
+#[derive(Debug, Clone, thiserror::Error, Serialize, Type)]
 #[serde(tag = "kind", content = "message", rename_all = "camelCase")]
 pub enum AppError {
     #[error("{0}")]

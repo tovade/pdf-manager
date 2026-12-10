@@ -21,25 +21,48 @@ export type PayloadOf<K extends Kind> = Extract<AnnotationPayload, { kind: K }>;
 /** Highlighter look (shared with the exporter). */
 export const HIGHLIGHTER_OPACITY = 0.35;
 
-export function distanceToSegment(p: Point, a: Point, b: Point): number {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
+function distanceToSegmentSq(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
   const len2 = dx * dx + dy * dy;
-  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
-  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  const rx = px - (ax + t * dx);
+  const ry = py - (ay + t * dy);
+  return rx * rx + ry * ry;
 }
 
-function distanceToPolyline(p: Point, pts: readonly Point[]): number {
+export function distanceToSegment(p: Point, a: Point, b: Point): number {
+  return Math.sqrt(distanceToSegmentSq(p[0], p[1], a[0], a[1], b[0], b[1]));
+}
+
+function hitsStrokePolyline(
+  px: number,
+  py: number,
+  pts: readonly (readonly [number, number, number])[],
+  threshold: number,
+): boolean {
   const first = pts[0];
-  if (!first) return Infinity;
-  if (pts.length === 1) return Math.hypot(p[0] - first[0], p[1] - first[1]);
-  let best = Infinity;
+  if (!first) return false;
+  const thresh2 = threshold * threshold;
+  if (pts.length === 1) {
+    const dx = px - first[0];
+    const dy = py - first[1];
+    return dx * dx + dy * dy <= thresh2;
+  }
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1];
     const b = pts[i];
-    if (a && b) best = Math.min(best, distanceToSegment(p, a, b));
+    if (!a || !b) continue;
+    // Fast per-segment AABB reject before projecting.
+    const minX = a[0] < b[0] ? a[0] : b[0];
+    const maxX = a[0] > b[0] ? a[0] : b[0];
+    if (px < minX - threshold || px > maxX + threshold) continue;
+    const minY = a[1] < b[1] ? a[1] : b[1];
+    const maxY = a[1] > b[1] ? a[1] : b[1];
+    if (py < minY - threshold || py > maxY + threshold) continue;
+    if (distanceToSegmentSq(px, py, a[0], a[1], b[0], b[1]) <= thresh2) return true;
   }
-  return best;
+  return false;
 }
 
 const inRect = (p: Point, r: Rect, pad = 0) =>
@@ -68,13 +91,7 @@ export function hitTest(payload: AnnotationPayload, box: PageBox, p: Point, tole
   switch (payload.kind) {
     case "pen":
     case "highlighter":
-      return (
-        distanceToPolyline(
-          p,
-          payload.points.map(([x, y]) => [x, y] as const),
-        ) <=
-        payload.width / 2 + tolerance
-      );
+      return hitsStrokePolyline(p[0], p[1], payload.points, payload.width / 2 + tolerance);
     case "line":
     case "arrow":
       return (

@@ -27,6 +27,7 @@ export const DEFAULT_VIEW: DocViewState = {
 interface ViewerStore {
   byDoc: Record<string, DocViewState>;
   update: (docId: string, patch: Partial<DocViewState>) => void;
+  forget: (docIds: readonly string[]) => void;
 }
 
 /** Per-document viewer state, kept for the session so switching tabs restores position. */
@@ -34,6 +35,12 @@ export const useViewerStore = create<ViewerStore>()((set) => ({
   byDoc: {},
   update: (docId, patch) =>
     set((s) => ({ byDoc: { ...s.byDoc, [docId]: { ...(s.byDoc[docId] ?? DEFAULT_VIEW), ...patch } } })),
+  forget: (docIds) =>
+    set((s) => {
+      if (!docIds.some((id) => id in s.byDoc)) return s;
+      const drop = new Set(docIds);
+      return { byDoc: Object.fromEntries(Object.entries(s.byDoc).filter(([id]) => !drop.has(id))) };
+    }),
 }));
 
 export function useDocView(docId: string): DocViewState {

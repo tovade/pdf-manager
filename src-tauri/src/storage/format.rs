@@ -4,7 +4,7 @@
 //! system's default app.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -81,7 +81,7 @@ fn invalid(format: DocumentFormat) -> AppError {
     AppError::InvalidPdf(format!("Not a valid {}", format.label()))
 }
 
-fn open_office(path: &Path, format: DocumentFormat) -> AppResult<ZipArchive<File>> {
+fn open_office(path: &Path, format: DocumentFormat) -> AppResult<ZipArchive<BufReader<File>>> {
     let mut magic = [0u8; 8];
     let mut file = File::open(path)?;
     let n = file.read(&mut magic)?;
@@ -94,30 +94,33 @@ fn open_office(path: &Path, format: DocumentFormat) -> AppResult<ZipArchive<File
     if !magic.starts_with(b"PK") {
         return Err(invalid(format));
     }
-    let zip = ZipArchive::new(File::open(path)?).map_err(|_| invalid(format))?;
+    file.seek(SeekFrom::Start(0))?;
+    let zip = ZipArchive::new(BufReader::new(file)).map_err(|_| invalid(format))?;
     if zip.index_for_name(format.main_part()).is_none() {
         return Err(invalid(format));
     }
     Ok(zip)
 }
 
-fn read_part(zip: &mut ZipArchive<File>, name: &str) -> Option<Vec<u8>> {
+fn read_part(zip: &mut ZipArchive<BufReader<File>>, name: &str) -> Option<Vec<u8>> {
     let entry = zip.by_name(name).ok()?;
-    let mut buf = Vec::new();
+    let cap = entry.size().min(MAX_PART_BYTES) as usize;
+    let mut buf = Vec::with_capacity(cap);
     entry.take(MAX_PART_BYTES).read_to_end(&mut buf).ok()?;
     Some(buf)
 }
 
+fn is_numbered_part(name: &str, dir: &str, prefix: &str) -> bool {
+    name.strip_prefix(dir)
+        .and_then(|n| n.strip_prefix(prefix))
+        .and_then(|n| n.strip_suffix(".xml"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Number of entries named `<dir><prefix><n>.xml`.
-fn count_parts(zip: &ZipArchive<File>, dir: &str, prefix: &str) -> u32 {
-    let is_part = |name: &str| {
-        name.strip_prefix(dir)
-            .and_then(|n| n.strip_prefix(prefix))
-            .and_then(|n| n.strip_suffix(".xml"))
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
+fn count_parts(zip: &ZipArchive<BufReader<File>>, dir: &str, prefix: &str) -> u32 {
     zip.file_names()
-        .filter(|n| n.as_deref().is_ok_and(is_part))
+        .filter(|n| n.as_deref().is_ok_and(|s| is_numbered_part(s, dir, prefix)))
         .count() as u32
 }
 
@@ -137,10 +140,15 @@ pub fn probe_office(path: &Path, format: DocumentFormat) -> AppResult<u32> {
     Ok(match format {
         DocumentFormat::Pdf => 0,
         DocumentFormat::Pptx => count_parts(&zip, "ppt/slides/", "slide"),
-        DocumentFormat::Xlsx => {
-            count_parts(&zip, "xl/worksheets/", "sheet")
-                + count_parts(&zip, "xl/chartsheets/", "sheet")
-        }
+        DocumentFormat::Xlsx => zip
+            .file_names()
+            .filter(|n| {
+                n.as_deref().is_ok_and(|s| {
+                    is_numbered_part(s, "xl/worksheets/", "sheet")
+                        || is_numbered_part(s, "xl/chartsheets/", "sheet")
+                })
+            })
+            .count() as u32,
         DocumentFormat::Docx => read_part(&mut zip, "docProps/app.xml")
             .and_then(|xml| xml_number(&String::from_utf8_lossy(&xml), "Pages"))
             .unwrap_or(0),

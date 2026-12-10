@@ -66,7 +66,9 @@ pub fn organize(
     if !base.has_form() {
         drop(base);
         // No form to keep: compose a new document from flattened copies.
-        let mut copies: HashMap<&Path, PathBuf> = HashMap::new();
+        // We already verified `first.source` has no form, so don't reopen it to check again.
+        let mut copies: HashMap<&Path, PathBuf> =
+            HashMap::from([(first.source.as_path(), first.source.clone())]);
         let mut substituted = Vec::with_capacity(pages.len());
         for p in pages {
             if !copies.contains_key(p.source.as_path()) {
@@ -85,34 +87,56 @@ pub fn organize(
     let base_count = base.page_count();
     // Which output pages are the base's own pages (first use of each), kept in place.
     let mut used: HashSet<u32> = HashSet::new();
-    let native: Vec<bool> = pages
-        .iter()
-        .map(|p| p.source == first.source && p.page_index < base_count && used.insert(p.page_index))
-        .collect();
-
-    // Import every other page at the end, from flattened copies.
-    let mut copies: HashMap<&Path, RawDoc<'_>> = HashMap::new();
-    let mut current: Vec<i32> = Vec::with_capacity(pages.len());
-    let mut appended = base_count as i32;
-    for (p, &is_native) in pages.iter().zip(&native) {
+    let mut current: Vec<i32> = vec![0; pages.len()];
+    // Non-native pages grouped by source so each source is opened once, imported in a single
+    // batched `FPDF_ImportPagesByIndex` call (preserving shared fonts/XObjects), and closed
+    // before opening the next source.
+    let mut foreign_order: Vec<&Path> = Vec::new();
+    let mut foreign_by_source: HashMap<&Path, Vec<(usize, u32)>> = HashMap::new();
+    for (slot, p) in pages.iter().enumerate() {
+        let is_native =
+            p.source == first.source && p.page_index < base_count && used.insert(p.page_index);
         if is_native {
-            current.push(p.page_index as i32);
-            continue;
+            current[slot] = p.page_index as i32;
+        } else {
+            let entry = foreign_by_source
+                .entry(p.source.as_path())
+                .or_insert_with(|| {
+                    foreign_order.push(p.source.as_path());
+                    Vec::new()
+                });
+            entry.push((slot, p.page_index));
         }
-        if !copies.contains_key(p.source.as_path()) {
-            let copy = flattened(pdfium, &p.source, fills_for(&p.source), tmp_dir, &mut temps)?;
-            copies.insert(p.source.as_path(), RawDoc::open(pdfium, &copy)?);
+    }
+
+    let mut appended = base_count;
+    for source_path in foreign_order {
+        let requests = &foreign_by_source[source_path];
+        let copy = flattened(
+            pdfium,
+            source_path,
+            fills_for(source_path),
+            tmp_dir,
+            &mut temps,
+        )?;
+        let src = RawDoc::open(pdfium, &copy)?;
+        let src_count = src.page_count();
+        let mut indices = Vec::with_capacity(requests.len());
+        for &(_, page_index) in requests {
+            if page_index >= src_count {
+                return Err(AppError::NotFound(format!(
+                    "Page {} doesn't exist in the source PDF.",
+                    page_index + 1
+                )));
+            }
+            indices.push(page_index as i32);
         }
-        let src = &copies[p.source.as_path()];
-        if p.page_index >= src.page_count() {
-            return Err(AppError::NotFound(format!(
-                "Page {} doesn't exist in the source PDF.",
-                p.page_index + 1
-            )));
+        base.import_pages(&src, &indices, appended)?;
+        for &(slot, _) in requests {
+            current[slot] = appended as i32;
+            appended += 1;
         }
-        base.import_pages(src, &[p.page_index as i32], appended as u32)?;
-        current.push(appended);
-        appended += 1;
+        // `src` drops here, closing the file handle before moving to the next source.
     }
 
     // Bring the pages into the requested order at the front, then drop everything after.

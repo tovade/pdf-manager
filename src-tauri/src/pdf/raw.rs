@@ -9,8 +9,8 @@
 
 use std::ffi::c_void;
 use std::fs::File;
-use std::io::{BufWriter, Write};
-use std::os::raw::{c_int, c_ulong};
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
+use std::os::raw::{c_int, c_uchar, c_ulong};
 use std::path::Path;
 
 use pdfium_render::prelude::*;
@@ -48,20 +48,72 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// A document opened from memory (so file names with any characters work everywhere).
+/// Backing source for `FPDF_LoadCustomDocument`: streams bytes on demand from disk
+/// instead of reading the whole PDF into memory, while supporting arbitrary Unicode paths
+/// on every OS (including Windows).
+struct FileSource {
+    reader: BufReader<File>,
+}
+
+unsafe extern "C" fn read_block(
+    param: *mut c_void,
+    position: c_ulong,
+    buf: *mut c_uchar,
+    size: c_ulong,
+) -> c_int {
+    if size == 0 {
+        return 1;
+    }
+    // SAFETY: `param` points to the boxed `FileSource` owned by `RawDoc`, which outlives
+    // the `FPDF_DOCUMENT` handle (closed in `RawDoc::drop` before fields drop), and PDFium
+    // supplies a valid writable buffer of `size` bytes.
+    let source = unsafe { &mut *param.cast::<FileSource>() };
+    let dst = unsafe { std::slice::from_raw_parts_mut(buf, size as usize) };
+    // PDFium reads mostly small, nearby blocks. `seek` would discard the buffer on every
+    // call (a full 64 KiB refill per block); `seek_relative` keeps it when the target is
+    // already buffered.
+    let Ok(current) = source.reader.stream_position() else {
+        return 0;
+    };
+    #[allow(clippy::unnecessary_cast)]
+    let offset = position as i64 - current as i64;
+    if source.reader.seek_relative(offset).is_err() {
+        return 0;
+    }
+    match source.reader.read_exact(dst) {
+        Ok(()) => 1,
+        Err(_) => 0,
+    }
+}
+
+/// A document opened via a custom file reader (streams on demand from disk, works with
+/// arbitrary Unicode file names everywhere).
 pub struct RawDoc<'a> {
     b: Bindings<'a>,
     handle: FPDF_DOCUMENT,
-    /// PDFium reads from this buffer for the document's whole life.
-    _bytes: Vec<u8>,
+    /// Kept alive (at a stable heap address) until `FPDF_CloseDocument` runs in `Drop`.
+    _source: Box<FileSource>,
 }
 
 impl<'a> RawDoc<'a> {
     pub fn open(pdfium: &'a Pdfium, path: &Path) -> AppResult<Self> {
         let b = pdfium.bindings();
-        let bytes = std::fs::read(path)?;
-        // SAFETY: `bytes` is kept alive in the returned struct until the document is closed.
-        let handle = unsafe { b.FPDF_LoadMemDocument64(&bytes, None) };
+        let file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let file_len = c_ulong::try_from(len)
+            .map_err(|_| AppError::InvalidPdf("The PDF is too large to open.".into()))?;
+        let mut source = Box::new(FileSource {
+            reader: BufReader::with_capacity(64 * 1024, file),
+        });
+        let mut access = FPDF_FILEACCESS {
+            m_FileLen: file_len,
+            m_GetBlock: Some(read_block),
+            m_Param: (&mut *source as *mut FileSource).cast::<c_void>(),
+        };
+        // SAFETY: `source` is heap-allocated and owned by the returned `RawDoc`, so its
+        // address stays valid until `FPDF_CloseDocument` completes in `Drop`; `access`
+        // itself only needs to outlive the `FPDF_LoadCustomDocument` call.
+        let handle = unsafe { b.FPDF_LoadCustomDocument(&mut access, None) };
         if handle.is_null() {
             // SAFETY: plain query of the thread's last error.
             let err = unsafe { b.FPDF_GetLastError() };
@@ -74,7 +126,7 @@ impl<'a> RawDoc<'a> {
         Ok(Self {
             b,
             handle,
-            _bytes: bytes,
+            _source: source,
         })
     }
 
@@ -171,7 +223,7 @@ impl<'a> RawDoc<'a> {
                 version: 1,
                 WriteBlock: Some(write_block),
             },
-            out: BufWriter::new(File::create(dest)?),
+            out: BufWriter::with_capacity(256 * 1024, File::create(dest)?),
             failed: false,
         };
         // SAFETY: `sink` lives until the call returns; PDFium only uses it during the call.

@@ -7,10 +7,10 @@ pub mod naming;
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::documents::{self, DocumentRow};
 use crate::db::{new_id, now_ms};
@@ -27,9 +27,11 @@ pub enum ImportOutcome {
 }
 
 /// Streams the file through BLAKE3 and returns the hex digest.
+/// `blake3::Hasher::update_reader` already reads via an internal 64 KiB stack buffer,
+/// so passing `File` directly avoids an extra `BufReader` allocation and copy.
 pub fn hash_file(path: &Path) -> AppResult<String> {
     let mut hasher = blake3::Hasher::new();
-    hasher.update_reader(BufReader::with_capacity(1 << 20, File::open(path)?))?;
+    hasher.update_reader(File::open(path)?)?;
     Ok(hasher.finalize().to_hex().to_string())
 }
 
@@ -255,8 +257,19 @@ pub fn adopt_external(
     documents::get(conn, id)
 }
 
-/// Imports one file (a PDF or an Office document). Duplicates (same content hash) are
-/// reported, not re-imported.
+/// Moves an already-staged temp file (inside `paths.tmp`, same volume as `paths.library`)
+/// into the library via atomic rename (no extra copy).
+fn move_staged_into_library(paths: &Paths, staged: &Path, file_name: &str) -> AppResult<PathBuf> {
+    let dest = paths.document_file(file_name);
+    if dest.exists() {
+        return Err(conflict(file_name));
+    }
+    fs::rename(staged, &dest)?;
+    Ok(dest)
+}
+
+/// Imports one file (a PDF or an Office document) by copying it into the library.
+/// Duplicates (same content hash) are reported, not re-imported.
 pub fn import_file(
     conn: &Connection,
     paths: &Paths,
@@ -266,8 +279,63 @@ pub fn import_file(
     preferred_name: Option<&str>,
     parent_document_id: Option<&str>,
 ) -> AppResult<ImportOutcome> {
+    import_inner(
+        conn,
+        paths,
+        probe,
+        src,
+        category_id,
+        preferred_name,
+        parent_document_id,
+        None,
+        false,
+    )
+}
+
+/// Imports a file that is already staged in `paths.tmp` (e.g. written by export, OCR,
+/// organize, or backup restore) by renaming it directly into `paths.library` instead of
+/// copying it a second time. Optionally reuses an already-computed BLAKE3 `known_hash`.
+#[allow(clippy::too_many_arguments)]
+pub fn import_staged_file(
+    conn: &Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    staged: &Path,
+    category_id: Option<&str>,
+    preferred_name: Option<&str>,
+    parent_document_id: Option<&str>,
+    known_hash: Option<String>,
+) -> AppResult<ImportOutcome> {
+    import_inner(
+        conn,
+        paths,
+        probe,
+        staged,
+        category_id,
+        preferred_name,
+        parent_document_id,
+        known_hash,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_inner(
+    conn: &Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    src: &Path,
+    category_id: Option<&str>,
+    preferred_name: Option<&str>,
+    parent_document_id: Option<&str>,
+    known_hash: Option<String>,
+    move_staged: bool,
+) -> AppResult<ImportOutcome> {
     let (meta, format) = check_library_file(src)?;
-    let hash = hash_file(src)?;
+    let hash = match known_hash {
+        Some(h) => h,
+        None => hash_file(src)?,
+    };
     if let Some(existing) = documents::find_by_hash(conn, &hash)? {
         return Ok(ImportOutcome::Duplicate(existing));
     }
@@ -283,7 +351,11 @@ pub fn import_file(
         .unwrap_or_default();
     let display_name = free_name(conn, paths, &sanitize_display_name(&stem), format)?;
     let file_name = file_name_for(&display_name, format);
-    let dest = copy_into_library(paths, src, &file_name)?;
+    let dest = if move_staged {
+        move_staged_into_library(paths, src, &file_name)?
+    } else {
+        copy_into_library(paths, src, &file_name)?
+    };
 
     let now = now_ms();
     let row = DocumentRow {
@@ -407,25 +479,20 @@ pub fn batch_rename(
         });
     }
     // Conflicts with documents (or stray files) outside the batch.
-    for p in &plans {
-        let taken_by_other: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM documents WHERE name_key = ?1 AND id != ?2)",
-            rusqlite::params![p.key, p.id],
-            |r| r.get(0),
-        )?;
-        let other_in_batch = conn
-            .query_row(
-                "SELECT id FROM documents WHERE name_key = ?1",
-                [&p.key],
-                |r| r.get::<_, String>(0),
-            )
-            .ok()
-            .is_some_and(|other| batch_ids.contains(other.as_str()));
-        if taken_by_other && !other_in_batch {
-            return Err(conflict(&p.file_name));
-        }
-        if !taken_by_other && p.new.exists() && !batch_old_keys.contains(&p.key) {
-            return Err(conflict(&p.file_name));
+    {
+        let mut owner_stmt = conn.prepare_cached("SELECT id FROM documents WHERE name_key = ?1")?;
+        for p in &plans {
+            let owner: Option<String> = owner_stmt.query_row([&p.key], |r| r.get(0)).optional()?;
+            let taken_by_other = owner.as_deref().is_some_and(|id| id != p.id);
+            let other_in_batch = owner
+                .as_deref()
+                .is_some_and(|other| batch_ids.contains(other));
+            if taken_by_other && !other_in_batch {
+                return Err(conflict(&p.file_name));
+            }
+            if !taken_by_other && p.new.exists() && !batch_old_keys.contains(&p.key) {
+                return Err(conflict(&p.file_name));
+            }
         }
     }
     if plans.is_empty() {
@@ -465,11 +532,13 @@ pub fn batch_rename(
     let db_result = (|| -> AppResult<()> {
         let tx = conn.transaction()?;
         // Temporary keys first so swaps don't trip the UNIQUE constraint mid-way.
-        for p in &plans {
-            tx.execute(
+        {
+            let mut tmp_stmt = tx.prepare_cached(
                 "UPDATE documents SET name_key = '#renaming#' || id WHERE id = ?1",
-                [&p.id],
             )?;
+            for p in &plans {
+                tmp_stmt.execute([&p.id])?;
+            }
         }
         for p in &plans {
             documents::update_name(&tx, &p.id, &p.name, &p.file_name, &p.key)?;
@@ -505,8 +574,57 @@ pub fn delete_document(
     documents::delete(conn, id)
 }
 
+/// Deletes several library copies, their cached thumbnails and their DB rows in one
+/// batch: a single PDFium handle release, a single `thumbs/` directory scan, and one
+/// SQLite transaction. Stops on the first I/O error (e.g. a file open in another program),
+/// still cleaning up any files that were already removed.
+pub fn delete_documents(
+    conn: &mut Connection,
+    paths: &Paths,
+    probe: &dyn PdfProbe,
+    ids: &[String],
+) -> AppResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut rows = Vec::with_capacity(ids.len());
+    for id in ids {
+        rows.push(documents::get(conn, id)?);
+    }
+    probe.release();
+    let mut removed_ids = Vec::with_capacity(rows.len());
+    let mut removed_hashes: HashSet<String> = HashSet::with_capacity(rows.len());
+    let mut first_err: Option<AppError> = None;
+    for row in rows {
+        match fs::remove_file(paths.document_file(&row.file_name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                first_err = Some(e.into());
+                break;
+            }
+        }
+        removed_ids.push(row.id);
+        removed_hashes.insert(row.hash);
+    }
+    if !removed_hashes.is_empty() {
+        remove_thumbnails_for_hashes(paths, &removed_hashes);
+    }
+    if !removed_ids.is_empty() {
+        documents::delete_many(conn, &removed_ids)?;
+    }
+    match first_err {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
 pub fn thumbnail_path(paths: &Paths, hash: &str, page: u32, width: u32) -> PathBuf {
     paths.thumbs.join(format!("{hash}-p{page}-w{width}.jpg"))
+}
+
+pub fn office_thumbnail_path(paths: &Paths, hash: &str, ext: &str) -> PathBuf {
+    paths.thumbs.join(format!("{hash}-office.{ext}"))
 }
 
 fn remove_thumbnails(paths: &Paths, hash: &str) {
@@ -514,6 +632,20 @@ fn remove_thumbnails(paths: &Paths, hash: &str) {
     if let Ok(entries) = fs::read_dir(&paths.thumbs) {
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+fn remove_thumbnails_for_hashes(paths: &Paths, hashes: &HashSet<String>) {
+    if let Ok(entries) = fs::read_dir(&paths.thumbs) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let lossy = name.to_string_lossy();
+            if let Some((prefix, _)) = lossy.split_once('-')
+                && hashes.contains(prefix)
+            {
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -885,5 +1017,54 @@ mod tests {
         fs::remove_file(env.paths.document_file("x.pdf")).unwrap();
         delete_document(&env.conn, &env.paths, &FakeProbe, &row.id).unwrap();
         assert!(documents::list(&env.conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn delete_documents_batches_files_thumbs_and_rows() {
+        let mut env = env();
+        let a = imported(import(&env, &write_pdf(&env, "a.pdf", "aaa")));
+        let b = imported(import(&env, &write_pdf(&env, "b.pdf", "bbb")));
+        let keep = imported(import(&env, &write_pdf(&env, "keep.pdf", "ccc")));
+
+        let ta = thumbnail_path(&env.paths, &a.hash, 0, 240);
+        let tb = thumbnail_path(&env.paths, &b.hash, 0, 240);
+        let tkeep = thumbnail_path(&env.paths, &keep.hash, 0, 240);
+        fs::write(&ta, b"jpg").unwrap();
+        fs::write(&tb, b"jpg").unwrap();
+        fs::write(&tkeep, b"jpg").unwrap();
+
+        delete_documents(
+            &mut env.conn,
+            &env.paths,
+            &FakeProbe,
+            &[a.id.clone(), b.id.clone()],
+        )
+        .unwrap();
+
+        assert!(!env.paths.document_file(&a.file_name).exists());
+        assert!(!env.paths.document_file(&b.file_name).exists());
+        assert!(env.paths.document_file(&keep.file_name).exists());
+        assert!(!ta.exists());
+        assert!(!tb.exists());
+        assert!(tkeep.exists());
+
+        let remaining = documents::list(&env.conn).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, keep.id);
+    }
+
+    #[test]
+    fn into_dtos_detects_present_and_missing_library_files() {
+        let env = env();
+        let present = imported(import(&env, &write_pdf(&env, "present.pdf", "p")));
+        let missing = imported(import(&env, &write_pdf(&env, "missing.pdf", "m")));
+        fs::remove_file(env.paths.document_file(&missing.file_name)).unwrap();
+
+        let rows = documents::list(&env.conn).unwrap();
+        let dtos = documents::into_dtos(rows, &env.paths);
+        let by_id: std::collections::HashMap<_, _> =
+            dtos.into_iter().map(|d| (d.id.clone(), d)).collect();
+        assert!(!by_id[&present.id].missing);
+        assert!(by_id[&missing.id].missing);
     }
 }
