@@ -409,7 +409,10 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
             }
             Job::Probe { path, reply } => {
                 // Probing is one-off (imports, changed external files) and must see the file
-                // as it is now, so never reuse a cached handle; don't cache either.
+                // as it is now, so never reuse a cached handle; don't cache either. A probe
+                // means the file is being (re)validated, so drop any older handle to it too,
+                // or later thumbnails/OCR would render the previous contents.
+                cache.retain(|(p, _)| p != &path);
                 let result = pdfium
                     .load_pdf_from_file(&path, None)
                     .map_err(map_load_error)
