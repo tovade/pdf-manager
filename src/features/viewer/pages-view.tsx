@@ -45,6 +45,7 @@ interface PagesViewProps {
   pages: PageInfo[];
   zoom: number;
   fit: FitMode;
+  /** Where to scroll on mount; later changes are ignored. */
   initial: { page: number; fraction: number };
   apiRef?: Ref<PagesViewApi>;
   /** Ctrl/⌘ + wheel zoom request (the anchor under the pointer is kept in place). */

@@ -133,10 +133,10 @@ export function Viewer({ docId }: { docId: string }) {
   const closeDocument = useUi((s) => s.closeDocument);
   const isActive = useUi((s) => s.activeTab === docId);
   const api = useRef<PagesViewApi>(null);
-  const [initial] = useState(() => ({ page: view.page, fraction: view.fraction }));
   const [page, setPage] = useState(view.page);
   const [effectiveZoom, setEffectiveZoom] = useState(view.zoom);
   const saveTimer = useRef<number | undefined>(undefined);
+  const pendingPosition = useRef<{ page: number; fraction: number } | null>(null);
 
   // The document was deleted from the library (or the opened PDF discarded): close its tab.
   useEffect(() => {
@@ -146,8 +146,12 @@ export function Viewer({ docId }: { docId: string }) {
   const onPositionChange = useCallback(
     (p: number, fraction: number) => {
       setPage(p);
+      pendingPosition.current = { page: p, fraction };
       window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => update(docId, { page: p, fraction }), 250);
+      saveTimer.current = window.setTimeout(() => {
+        pendingPosition.current = null;
+        update(docId, { page: p, fraction });
+      }, 250);
     },
     [docId, update],
   );
@@ -180,6 +184,15 @@ export function Viewer({ docId }: { docId: string }) {
 
   // Give the page area keyboard focus once loaded (arrows / PageUp / PageDown scroll).
   const ready = pdfState.status === "ready";
+  // The PDF reloads when its file changes (e.g. an opened PDF saved to the library now reads
+  // from its library copy), which remounts the pages at the stored position: store the
+  // latest one right away so the reader stays where they were.
+  useEffect(() => {
+    if (ready || !pendingPosition.current) return;
+    window.clearTimeout(saveTimer.current);
+    update(docId, pendingPosition.current);
+    pendingPosition.current = null;
+  }, [ready, docId, update]);
   const formKey = useDocumentForms(docId, ready ? pdfState.pdf : null, ready ? pdfState.pages : null);
   const annotations = useDocumentAnnotations(docId);
   useAnnotationShortcuts(docId, isActive, ready ? pdfState.pages : NO_PAGES);
@@ -334,7 +347,7 @@ export function Viewer({ docId }: { docId: string }) {
               pages={pdfState.pages}
               zoom={view.zoom}
               fit={view.fit}
-              initial={initial}
+              initial={{ page: view.page, fraction: view.fraction }}
               onZoomRequest={setZoom}
               onEffectiveZoom={setEffectiveZoom}
               onPositionChange={onPositionChange}
