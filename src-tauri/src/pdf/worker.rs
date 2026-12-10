@@ -408,30 +408,20 @@ fn run(library_path: PathBuf, rx: mpsc::Receiver<Job>) {
                 let _ = reply.send(result);
             }
             Job::Probe { path, reply } => {
-                // Reuse a cached handle if open, otherwise probe one-off without caching.
-                let result = if let Some((_, doc)) = cache.iter().find(|(p, _)| p == &path) {
-                    let n = doc.pages().len();
-                    if n <= 0 {
-                        Err(AppError::InvalidPdf("The PDF has no pages.".into()))
-                    } else {
+                // Probing is one-off (imports, changed external files) and must see the file
+                // as it is now, so never reuse a cached handle; don't cache either.
+                let result = pdfium
+                    .load_pdf_from_file(&path, None)
+                    .map_err(map_load_error)
+                    .and_then(|doc| {
+                        let n = doc.pages().len();
+                        if n <= 0 {
+                            return Err(AppError::InvalidPdf("The PDF has no pages.".into()));
+                        }
                         Ok(ProbeInfo {
                             page_count: n as u32,
                         })
-                    }
-                } else {
-                    pdfium
-                        .load_pdf_from_file(&path, None)
-                        .map_err(map_load_error)
-                        .and_then(|doc| {
-                            let n = doc.pages().len();
-                            if n <= 0 {
-                                return Err(AppError::InvalidPdf("The PDF has no pages.".into()));
-                            }
-                            Ok(ProbeInfo {
-                                page_count: n as u32,
-                            })
-                        })
-                };
+                    });
                 let _ = reply.send(result);
             }
             Job::Thumbnail {

@@ -77,7 +77,9 @@ fn write_thumb_cache(state: &AppState, cached: &std::path::Path, bytes: &[u8]) {
         .paths
         .tmp
         .join(format!("{}.thumb", crate::db::new_id()));
-    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, cached).is_err() {
+    // A failed write can leave a partial temp file too, so clean up on either failure.
+    let stored = std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, cached).is_ok();
+    if !stored {
         let _ = std::fs::remove_file(&tmp);
     }
 }

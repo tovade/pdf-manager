@@ -56,8 +56,9 @@ export const PageView = memo(function PageView({
 
     const render = async () => {
       const page = await pdf.getPage(index + 1);
-      if (isCancelled()) return;
+      // Set before the cancel check so unmount still cleans up a page that resolved late.
       pageRef.current = page;
+      if (isCancelled()) return;
       const scale = outputScale(cssW, cssH, window.devicePixelRatio || 1);
       const viewport = page.getViewport({ scale: CSS_PER_PT * zoom * scale });
       const canvas = document.createElement("canvas");

@@ -9,7 +9,7 @@
 
 use std::ffi::c_void;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::os::raw::{c_int, c_uchar, c_ulong};
 use std::path::Path;
 
@@ -69,12 +69,15 @@ unsafe extern "C" fn read_block(
     // supplies a valid writable buffer of `size` bytes.
     let source = unsafe { &mut *param.cast::<FileSource>() };
     let dst = unsafe { std::slice::from_raw_parts_mut(buf, size as usize) };
+    // PDFium reads mostly small, nearby blocks. `seek` would discard the buffer on every
+    // call (a full 64 KiB refill per block); `seek_relative` keeps it when the target is
+    // already buffered.
+    let Ok(current) = source.reader.stream_position() else {
+        return 0;
+    };
     #[allow(clippy::unnecessary_cast)]
-    if source
-        .reader
-        .seek(SeekFrom::Start(position as u64))
-        .is_err()
-    {
+    let offset = position as i64 - current as i64;
+    if source.reader.seek_relative(offset).is_err() {
         return 0;
     }
     match source.reader.read_exact(dst) {
