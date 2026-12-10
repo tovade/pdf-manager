@@ -150,12 +150,13 @@ pub fn snapshot(conn: &Connection) -> AppResult<Snapshot> {
     Ok(snapshot)
 }
 
-/// Streams `r` into `w` and returns the BLAKE3 hex digest of the bytes.
-fn copy_hashing(r: &mut impl Read, w: &mut impl Write) -> AppResult<String> {
+const IO_BUF_SIZE: usize = 256 * 1024;
+
+/// Streams `r` into `w` using a caller-owned scratch buffer and returns the BLAKE3 hex digest.
+fn copy_hashing(r: &mut impl Read, w: &mut impl Write, buf: &mut [u8]) -> AppResult<String> {
     let mut hasher = blake3::Hasher::new();
-    let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = r.read(&mut buf)?;
+        let n = r.read(buf)?;
         if n == 0 {
             break;
         }
@@ -209,11 +210,12 @@ fn write_zip(
     tmp: &Path,
     progress: &mut dyn FnMut(BackupProgress),
 ) -> AppResult<BackupReport> {
-    let mut zip = ZipWriter::new(BufWriter::new(File::create(tmp)?));
+    let mut zip = ZipWriter::new(BufWriter::with_capacity(IO_BUF_SIZE, File::create(tmp)?));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let total = snapshot.documents.len() as u32;
     let mut docs = Vec::with_capacity(snapshot.documents.len());
     let mut skipped = Vec::new();
+    let mut buf = vec![0u8; IO_BUF_SIZE];
 
     for (i, row) in snapshot.documents.into_iter().enumerate() {
         progress(BackupProgress {
@@ -221,7 +223,7 @@ fn write_zip(
             total,
             name: row.display_name.clone(),
         });
-        let file = match File::open(paths.document_file(&row.file_name)) {
+        let mut file = match File::open(paths.document_file(&row.file_name)) {
             Ok(f) => f,
             Err(e) => {
                 skipped.push(BackupIssue {
@@ -237,7 +239,7 @@ fn write_zip(
             file_entry(&row.id, format),
             stored.large_file(size >= u64::from(u32::MAX)),
         )?;
-        let hash = copy_hashing(&mut BufReader::new(file), &mut zip)?;
+        let hash = copy_hashing(&mut file, &mut zip, &mut buf)?;
         docs.push(BackupDocument {
             id: row.id,
             display_name: row.display_name,
@@ -351,19 +353,26 @@ fn restore_categories(
     summary: &mut RestoreSummary,
 ) -> AppResult<HashMap<String, String>> {
     let local = categories::list(conn)?;
-    let mut map = HashMap::new();
+    let mut by_id: HashMap<String, String> = HashMap::with_capacity(local.len());
+    let mut by_name: HashMap<String, String> = HashMap::with_capacity(local.len());
+    for l in &local {
+        by_id.insert(l.id.clone(), l.id.clone());
+        by_name
+            .entry(l.name.to_lowercase())
+            .or_insert_with(|| l.id.clone());
+    }
+    let mut map = HashMap::with_capacity(backup.len());
     for c in backup {
         let key = c.name.trim().to_lowercase();
-        let existing = local
-            .iter()
-            .find(|l| l.id == c.id)
-            .or_else(|| local.iter().find(|l| l.name.to_lowercase() == key));
-        if let Some(l) = existing {
-            map.insert(c.id.clone(), l.id.clone());
+        let existing = by_id.get(&c.id).or_else(|| by_name.get(&key));
+        if let Some(local_id) = existing {
+            map.insert(c.id.clone(), local_id.clone());
             continue;
         }
         match categories::insert_restored(conn, c) {
             Ok(created) => {
+                by_id.insert(created.id.clone(), created.id.clone());
+                by_name.entry(key).or_insert_with(|| created.id.clone());
                 map.insert(c.id.clone(), created.id);
                 summary.categories_created += 1;
             }
@@ -378,6 +387,7 @@ fn restore_categories(
 
 /// Extracts one PDF, checks it against the recorded hash and imports it. Returns the local
 /// document id and whether it was newly imported (false: it was already in the library).
+#[allow(clippy::too_many_arguments)]
 fn restore_document<D: Deref<Target = Connection>, R: Read + Seek>(
     db: &impl Fn() -> D,
     paths: &Paths,
@@ -386,7 +396,23 @@ fn restore_document<D: Deref<Target = Connection>, R: Read + Seek>(
     doc: &BackupDocument,
     category_map: &HashMap<String, String>,
     document_map: &HashMap<String, String>,
+    buf: &mut [u8],
 ) -> AppResult<(String, bool)> {
+    // If the library already holds this exact content hash, verify the backup entry's
+    // integrity without writing a temporary copy to disk or re-probing.
+    if let Some(existing) = documents::find_by_hash(&db(), &doc.hash)? {
+        let mut entry = zip
+            .by_name(&file_entry(&doc.id, doc.format))
+            .map_err(|_| AppError::InvalidBackup("The file is missing from the backup.".into()))?;
+        let hash = copy_hashing(&mut entry, &mut std::io::sink(), buf)?;
+        if hash != doc.hash {
+            return Err(AppError::InvalidBackup(
+                "The copy in the backup is damaged.".into(),
+            ));
+        }
+        return Ok((existing.id, false));
+    }
+
     // The extension tells the import which format the file is.
     let tmp = paths
         .tmp
@@ -395,8 +421,8 @@ fn restore_document<D: Deref<Target = Connection>, R: Read + Seek>(
         let mut entry = zip
             .by_name(&file_entry(&doc.id, doc.format))
             .map_err(|_| AppError::InvalidBackup("The file is missing from the backup.".into()))?;
-        let mut out = BufWriter::new(File::create(&tmp)?);
-        let hash = copy_hashing(&mut entry, &mut out)?;
+        let mut out = BufWriter::with_capacity(IO_BUF_SIZE, File::create(&tmp)?);
+        let hash = copy_hashing(&mut entry, &mut out, buf)?;
         out.flush()?;
         drop(out);
         if hash != doc.hash {
@@ -415,7 +441,7 @@ fn restore_document<D: Deref<Target = Connection>, R: Read + Seek>(
             .and_then(|p| document_map.get(p))
             .map(String::as_str);
         let conn = db();
-        let outcome = storage::import_file(
+        let outcome = storage::import_staged_file(
             &conn,
             paths,
             probe,
@@ -423,6 +449,7 @@ fn restore_document<D: Deref<Target = Connection>, R: Read + Seek>(
             category,
             Some(&doc.display_name),
             parent,
+            Some(hash),
         )?;
         match outcome {
             ImportOutcome::Imported(row) => {
@@ -467,6 +494,7 @@ pub fn restore_backup<D: Deref<Target = Connection>>(
     let total = ordered.len() as u32;
     let mut document_map: HashMap<String, String> = HashMap::new();
     let mut existing: HashSet<String> = HashSet::new();
+    let mut buf = vec![0u8; IO_BUF_SIZE];
     for (i, doc) in ordered.into_iter().enumerate() {
         progress(BackupProgress {
             done: i as u32,
@@ -481,6 +509,7 @@ pub fn restore_backup<D: Deref<Target = Connection>>(
             doc,
             &category_map,
             &document_map,
+            &mut buf,
         ) {
             Ok((id, true)) => {
                 summary.imported += 1;

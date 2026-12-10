@@ -10,13 +10,9 @@ import { docDragId, type DragData } from "./dnd-types";
 import { openDocuments } from "./open";
 
 /** Shared behaviour for a document in the grid or list: selection + drag source. */
-export function useDocItem(doc: Document, order: readonly string[]) {
+export function useDocItem(doc: Document, order: readonly string[], isTabStop: boolean) {
   const selected = useSelection((s) => s.selected.has(doc.id));
   const click = useSelection((s) => s.click);
-  // Roving tabindex: the anchor (or the first item) is the single tab stop of the listbox.
-  const isTabStop = useSelection(
-    (s) => (s.anchor !== null && order.includes(s.anchor) ? s.anchor : order[0]) === doc.id,
-  );
   const renaming = useLibraryActions((s) => s.renamingId === doc.id);
   const startRename = useLibraryActions((s) => s.startRename);
   const data: DragData = { type: "doc", docId: doc.id, order };

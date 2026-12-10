@@ -67,3 +67,12 @@ function step(docId: string, which: "undo" | "redo"): void {
 
 export const undoDoc = (docId: string): void => step(docId, "undo");
 export const redoDoc = (docId: string): void => step(docId, "redo");
+
+/** Drops per-document undo/redo timelines (after documents are deleted or closed). */
+export function forgetHistory(docIds: readonly string[]): void {
+  useDocHistory.setState((s) => {
+    if (!docIds.some((id) => id in s.docs)) return s;
+    const drop = new Set(docIds);
+    return { docs: Object.fromEntries(Object.entries(s.docs).filter(([id]) => !drop.has(id))) };
+  });
+}

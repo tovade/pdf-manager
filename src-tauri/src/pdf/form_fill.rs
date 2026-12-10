@@ -112,22 +112,24 @@ pub fn fill(
             let page = doc.page(index)?;
             {
                 form.attach(&page);
-                for a in 0..page.annot_count() {
-                    let Some(annot) = page.annot(a) else { continue };
-                    if annot.subtype() != ANNOT_WIDGET {
-                        continue;
+                if !wanted.is_empty() {
+                    for a in 0..page.annot_count() {
+                        let Some(annot) = page.annot(a) else { continue };
+                        if annot.subtype() != ANNOT_WIDGET {
+                            continue;
+                        }
+                        let name = form.field_name(&annot);
+                        let Some((&key, fill)) = wanted.get_key_value(name.as_str()) else {
+                            continue;
+                        };
+                        if apply(&form, &page, &annot, fill, flatten) {
+                            filled.insert(key);
+                        } else {
+                            failed.insert(key);
+                        }
                     }
-                    let name = form.field_name(&annot);
-                    let Some((&key, fill)) = wanted.get_key_value(name.as_str()) else {
-                        continue;
-                    };
-                    if apply(&form, &page, &annot, fill, flatten) {
-                        filled.insert(key);
-                    } else {
-                        failed.insert(key);
-                    }
+                    form.blur();
                 }
-                form.blur();
             }
             if flatten {
                 page.flatten();

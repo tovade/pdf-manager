@@ -16,7 +16,7 @@ use crate::storage::{self, ImportOutcome};
 pub async fn list_documents(state: AppStateRef<'_>) -> AppResult<Vec<Document>> {
     blocking(&state, |s| {
         let rows = documents::list(&s.read_db())?;
-        Ok(rows.into_iter().map(|r| r.into_dto(&s.paths)).collect())
+        Ok(documents::into_dtos(rows, &s.paths))
     })
     .await
 }
@@ -189,11 +189,8 @@ pub async fn check_document_name(
 #[specta::specta]
 pub async fn delete_documents(state: AppStateRef<'_>, ids: Vec<String>) -> AppResult<()> {
     blocking(&state, move |s| {
-        let db = s.db();
-        for id in &ids {
-            storage::delete_document(&db, &s.paths, &s.pdf, id)?;
-        }
-        Ok(())
+        let mut db = s.db();
+        storage::delete_documents(&mut db, &s.paths, &s.pdf, &ids)
     })
     .await
 }

@@ -76,7 +76,7 @@ export async function flushAll(): Promise<void> {
   const ids = Object.entries(useAnnotationStore.getState().docs)
     .filter(([, d]) => d?.dirty.size)
     .map(([id]) => id);
-  await Promise.all([...[...ids, ...inFlight.keys()].map((id) => saveNow(id)), flushForms()]);
+  await Promise.all([...[...new Set([...ids, ...inFlight.keys()])].map((id) => saveNow(id)), flushForms()]);
 }
 
 let started = false;

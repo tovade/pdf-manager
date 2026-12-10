@@ -11,9 +11,14 @@ import { useShortcutsDialog } from "./store";
 export function ShortcutsDialog() {
   const open = useShortcutsDialog((s) => s.open);
   const setOpen = useShortcutsDialog((s) => s.setOpen);
+  if (!open) return null;
+  return <ShortcutsDialogContent onOpenChange={setOpen} />;
+}
+
+function ShortcutsDialogContent({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   const groups = useMemo(() => shortcutGroups(), []);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("shortcuts.title")}</DialogTitle>

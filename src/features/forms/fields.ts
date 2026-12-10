@@ -201,6 +201,7 @@ export function groupFields(parsed: readonly ParsedWidget[]): FormField[] {
     const maxLen = num(p.raw.maxLen);
     const options = optionsOf(p.raw.options);
     const da = isRecord(p.raw.defaultAppearanceData) ? p.raw.defaultAppearanceData : {};
+    const actions = actionsOf(p.raw.actions);
     fields.set(p.name, {
       name: p.name,
       kind: p.kind,
@@ -212,8 +213,8 @@ export function groupFields(parsed: readonly ParsedWidget[]): FormField[] {
       comb: bool(p.raw.comb) && !!maxLen && maxLen > 0,
       font: fontOf(str(da.fontName)),
       color: colorOf(da.fontColor),
-      actions: actionsOf(p.raw.actions),
-      scripts: parseScripts(actionsOf(p.raw.actions)),
+      actions,
+      scripts: parseScripts(actions),
       options,
       combo: bool(p.raw.combo),
       multiSelect: bool(p.raw.multiSelect),
@@ -262,6 +263,47 @@ export function resetTargets(fields: readonly FormField[], reset: ResetButton): 
   return fields.filter((f) => listed(f) === reset.include);
 }
 
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameNumbers(a: readonly number[] | undefined, b: readonly number[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export function sameValue(a: FormValue, b: FormValue): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (a === b) return true;
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case "text":
+      return b.kind === "text" && a.value === b.value;
+    case "checkbox":
+      return b.kind === "checkbox" && a.checked === b.checked;
+    case "radio":
+      return b.kind === "radio" && a.selected === b.selected;
+    case "choice":
+      return b.kind === "choice" && sameStrings(a.selected, b.selected) && sameNumbers(a.indices, b.indices);
+    case "signature": {
+      if (b.kind !== "signature" || a.strokes.length !== b.strokes.length) return false;
+      for (let i = 0; i < a.strokes.length; i++) {
+        const sa = a.strokes[i];
+        const sb = b.strokes[i];
+        if (!sa || !sb) return false;
+        if (sa.length !== sb.length) return false;
+        for (let j = 0; j < sa.length; j++) {
+          const pa = sa[j];
+          const pb = sb[j];
+          if (!pa || !pb) return false;
+          if (pa[0] !== pb[0] || pa[1] !== pb[1] || pa[2] !== pb[2]) return false;
+        }
+      }
+      return true;
+    }
+  }
 }

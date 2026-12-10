@@ -70,6 +70,11 @@ describe("scroll anchoring", () => {
     const again = anchorAt(pages, 2, zoomed, 200);
     expect(again.page).toBe(anchor.page);
     expect(again.fraction).toBeCloseTo(anchor.fraction);
+
+    // Precomputed offsets match on-the-fly computation identically.
+    const { offsets } = pageOffsets(pages, 2);
+    expect(scrollTopFor(pages, 2, anchor, offsets)).toBe(zoomed);
+    expect(anchorAt(pages, 2, zoomed, 200, offsets)).toEqual(again);
   });
 });
 

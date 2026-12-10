@@ -44,17 +44,24 @@ export function applyClick(
   return { selected: new Set([id]), anchor: id };
 }
 
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
 export const useSelection = create<SelectionState>()((set) => ({
-  selected: new Set(),
+  selected: EMPTY_SET,
   anchor: null,
   click: (id, order, mods) => set((s) => applyClick(s, id, order, mods)),
   set: (ids, anchor = null) => set({ selected: new Set(ids), anchor }),
-  clear: () => set({ selected: new Set(), anchor: null }),
+  clear: () =>
+    set((s) => (s.selected.size === 0 && s.anchor === null ? s : { selected: EMPTY_SET, anchor: null })),
   retain: (visible) =>
     set((s) => {
+      if (s.selected.size === 0) return s;
       const next = [...s.selected].filter((id) => visible.has(id));
       if (next.length === s.selected.size) return s;
-      return { selected: new Set(next), anchor: s.anchor && visible.has(s.anchor) ? s.anchor : null };
+      return {
+        selected: next.length ? new Set(next) : EMPTY_SET,
+        anchor: s.anchor && visible.has(s.anchor) ? s.anchor : null,
+      };
     }),
 }));
 

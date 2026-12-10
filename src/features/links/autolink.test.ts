@@ -35,4 +35,9 @@ describe("findAddresses", () => {
       ["https://user@example.com/x", "https://user@example.com/x"],
     ]);
   });
+
+  it("handles long dot leaders linearly and still trims leading dots before emails", () => {
+    const toc = `Chapter 1 ${".".repeat(10_000)} 42 ...ada@example.org`;
+    expect(urls(toc)).toEqual([["ada@example.org", "mailto:ada@example.org"]]);
+  });
 });

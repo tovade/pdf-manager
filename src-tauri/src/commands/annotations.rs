@@ -25,13 +25,7 @@ pub async fn save_annotations(
 ) -> AppResult<()> {
     blocking(&state, move |s| {
         let mut db = s.db();
-        if !upserts.is_empty() {
-            annotations::upsert(&mut db, &document_id, &upserts)?;
-        }
-        if !deletes.is_empty() {
-            annotations::delete(&mut db, &document_id, &deletes)?;
-        }
-        Ok(())
+        annotations::save_batch(&mut db, &document_id, &upserts, &deletes)
     })
     .await
 }

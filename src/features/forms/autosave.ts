@@ -50,7 +50,7 @@ export function redoForms(docId: string): void {
 export async function saveFormsNow(docId: string): Promise<void> {
   window.clearTimeout(timers.get(docId));
   timers.delete(docId);
-  await inFlight.get(docId);
+  while (inFlight.has(docId)) await inFlight.get(docId);
   const doc = useFormStore.getState().docs[docId];
   if (!doc || doc.revision === doc.savedRevision) return;
   const revision = doc.revision;
@@ -60,7 +60,7 @@ export async function saveFormsNow(docId: string): Promise<void> {
     // Drawings are laid out with the annotation font, so it must be loaded to measure.
     await ensureTextFont();
     const values = Object.entries(doc.values).flatMap(([name, value]) => {
-      const field = doc.fields.find((f) => f.name === name);
+      const field = doc.fieldsByName.get(name);
       return field ? [{ ...toSaved(field, value, canvasMeasure), display: doc.display[name] ?? null }] : [];
     });
     await commands.saveFormValues(docId, values);

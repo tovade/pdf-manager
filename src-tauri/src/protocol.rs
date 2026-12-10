@@ -17,7 +17,7 @@ use crate::error::AppError;
 use crate::pdf::thumbs::snap_width;
 use crate::state::AppState;
 use crate::storage::format::{DocumentFormat, office_thumbnail};
-use crate::storage::thumbnail_path;
+use crate::storage::{office_thumbnail_path, thumbnail_path};
 
 pub const SCHEME: &str = "thumb";
 
@@ -38,18 +38,26 @@ pub fn handle<R: Runtime>(
                 .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .body(bytes),
             Err(e) => {
-                let status = match e {
-                    AppError::NotFound(_) | AppError::FileMissing(_) => StatusCode::NOT_FOUND,
-                    AppError::InvalidPdf(_) | AppError::PasswordProtected(_) => {
-                        StatusCode::UNPROCESSABLE_ENTITY
+                let (status, immutable_404) = match &e {
+                    AppError::NotFound(msg) if msg == "No preview image" => {
+                        (StatusCode::NOT_FOUND, true)
                     }
-                    _ => StatusCode::INTERNAL_SERVER_ERROR,
+                    AppError::NotFound(_) | AppError::FileMissing(_) => {
+                        (StatusCode::NOT_FOUND, false)
+                    }
+                    AppError::InvalidPdf(_) | AppError::PasswordProtected(_) => {
+                        (StatusCode::UNPROCESSABLE_ENTITY, false)
+                    }
+                    _ => (StatusCode::INTERNAL_SERVER_ERROR, false),
                 };
-                Response::builder()
+                let mut builder = Response::builder()
                     .status(status)
                     .header(header::CONTENT_TYPE, "text/plain")
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                    .body(e.to_string().into_bytes())
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+                if immutable_404 {
+                    builder = builder.header(header::CACHE_CONTROL, "max-age=31536000, immutable");
+                }
+                builder.body(e.to_string().into_bytes())
             }
         };
         responder.respond(response.unwrap_or_else(|_| Response::new(Vec::new())));
@@ -63,6 +71,17 @@ fn query_param(uri: &Uri, key: &str) -> Option<u32> {
     })
 }
 
+fn write_thumb_cache(state: &AppState, cached: &std::path::Path, bytes: &[u8]) {
+    // Write via a temp name so a concurrent reader never sees a partial file.
+    let tmp = state
+        .paths
+        .tmp
+        .join(format!("{}.thumb", crate::db::new_id()));
+    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, cached).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 fn thumbnail(state: &AppState, uri: &Uri) -> Result<(Vec<u8>, &'static str), AppError> {
     let raw_id = uri.path().trim_start_matches('/');
     let id = percent_decode_str(raw_id).decode_utf8_lossy().into_owned();
@@ -71,13 +90,36 @@ fn thumbnail(state: &AppState, uri: &Uri) -> Result<(Vec<u8>, &'static str), App
 
     let row = documents::get(&state.read_db(), &id)?;
     let format = row.format();
+    let hash = row.content_hash().to_string();
     if format != DocumentFormat::Pdf {
         if page != 0 {
             return Err(AppError::NotFound("No preview for this page".into()));
         }
-        return office_thumbnail(&row.source_file(&state.paths), format);
+        for (ext, mime) in [("jpg", "image/jpeg"), ("png", "image/png")] {
+            let cached = office_thumbnail_path(&state.paths, &hash, ext);
+            if let Ok(bytes) = std::fs::read(&cached) {
+                return Ok((bytes, mime));
+            }
+        }
+        let file = row.source_file(&state.paths);
+        return state.dedupe_thumb((hash.clone(), 0, 0), || {
+            for (ext, mime) in [("jpg", "image/jpeg"), ("png", "image/png")] {
+                let cached = office_thumbnail_path(&state.paths, &hash, ext);
+                if let Ok(bytes) = std::fs::read(&cached) {
+                    return Ok((bytes, mime));
+                }
+            }
+            let (bytes, mime) = office_thumbnail(&file, format)?;
+            let ext = if mime == "image/png" { "png" } else { "jpg" };
+            write_thumb_cache(
+                state,
+                &office_thumbnail_path(&state.paths, &hash, ext),
+                &bytes,
+            );
+            Ok((bytes, mime))
+        });
     }
-    let cached = thumbnail_path(&state.paths, row.content_hash(), page, width);
+    let cached = thumbnail_path(&state.paths, &hash, page, width);
     if let Ok(bytes) = std::fs::read(&cached) {
         return Ok((bytes, "image/jpeg"));
     }
@@ -85,14 +127,12 @@ fn thumbnail(state: &AppState, uri: &Uri) -> Result<(Vec<u8>, &'static str), App
     if !file.is_file() {
         return Err(AppError::FileMissing("missing".into()));
     }
-    let bytes = state.pdf.thumbnail(&file, page, width)?;
-    // Write via a temp name so a concurrent reader never sees a partial file.
-    let tmp = state
-        .paths
-        .tmp
-        .join(format!("{}.thumb", crate::db::new_id()));
-    if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &cached).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    Ok((bytes, "image/jpeg"))
+    state.dedupe_thumb((hash, page, width), || {
+        if let Ok(bytes) = std::fs::read(&cached) {
+            return Ok((bytes, "image/jpeg"));
+        }
+        let bytes = state.pdf.thumbnail(&file, page, width)?;
+        write_thumb_cache(state, &cached, &bytes);
+        Ok((bytes, "image/jpeg"))
+    })
 }

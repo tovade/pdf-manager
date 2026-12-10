@@ -10,9 +10,53 @@ pub mod worker;
 #[cfg(test)]
 pub mod test_pdf;
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 
-use pdfium_render::prelude::Pdfium;
+use pdfium_render::prelude::{PdfBitmap, PdfDocument, Pdfium};
+
+use crate::error::{AppError, AppResult};
+
+/// Writes a PDFium document through a 256 KiB buffered writer (pdfium-render's own
+/// `save_to_file` passes an unbuffered `File`, causing thousands of tiny write syscalls).
+pub(crate) fn save_buffered(doc: &PdfDocument<'_>, dest: &Path) -> AppResult<()> {
+    let mut out = BufWriter::with_capacity(256 * 1024, File::create(dest)?);
+    doc.save_to_writer(&mut out)
+        .map_err(|e| AppError::Pdf(e.to_string()))?;
+    out.flush()?;
+    Ok(())
+}
+
+/// Extracts packed RGB8 bytes `(width, height, rgb)` from a rendered `PdfBitmap` in a
+/// single heap allocation by compacting the RGBA buffer in place (avoids allocating a
+/// `DynamicImage` plus a separate `RgbImage` copy).
+pub(crate) fn bitmap_to_rgb8(bitmap: &PdfBitmap<'_>) -> AppResult<(u32, u32, Vec<u8>)> {
+    let width =
+        u32::try_from(bitmap.width()).map_err(|_| AppError::Pdf("invalid bitmap width".into()))?;
+    let height = u32::try_from(bitmap.height())
+        .map_err(|_| AppError::Pdf("invalid bitmap height".into()))?;
+    let pixels = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| AppError::Pdf("bitmap dimensions overflow".into()))?;
+    let mut buf = bitmap.as_rgba_bytes();
+    if buf.len() == pixels * 4 {
+        for i in 0..pixels {
+            let src = i * 4;
+            let dst = i * 3;
+            buf[dst] = buf[src];
+            buf[dst + 1] = buf[src + 1];
+            buf[dst + 2] = buf[src + 2];
+        }
+        buf.truncate(pixels * 3);
+        return Ok((width, height, buf));
+    }
+    let image = bitmap
+        .as_image()
+        .map_err(|e| AppError::Pdf(e.to_string()))?
+        .to_rgb8();
+    Ok((image.width(), image.height(), image.into_raw()))
+}
 
 /// Locates the bundled PDFium library: `PDFIUM_DYNAMIC_LIB_PATH` (dir) wins, then the app's
 /// resource dir (`<resources>/pdfium/`), then the source tree (dev/tests).

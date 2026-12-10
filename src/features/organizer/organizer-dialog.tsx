@@ -17,7 +17,17 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { useQueryClient } from "@tanstack/react-query";
 import { FilePlusIcon, Loader2Icon, RotateCcwIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -94,19 +104,19 @@ interface PageCardProps {
   /** Dimmed while another selected page is being dragged (they move together). */
   carried: boolean;
   showSource: boolean;
-  onClick: (e: MouseEvent) => void;
-  onRotate: (delta: 90 | -90) => void;
-  onRemove: () => void;
+  onCardClick: (key: string, e: MouseEvent) => void;
+  onRotate: (key: string, delta: 90 | -90) => void;
+  onRemove: (key: string) => void;
 }
 
-function PageCard({
+const PageCard = memo(function PageCard({
   page,
   doc,
   position,
   selected,
   carried,
   showSource,
-  onClick,
+  onCardClick,
   onRotate,
   onRemove,
 }: PageCardProps) {
@@ -125,7 +135,7 @@ function PageCard({
       style={{ transform: CSS.Transform.toString(transform), transition }}
       {...attributes}
       {...listeners}
-      onClick={onClick}
+      onClick={(e) => onCardClick(page.key, e)}
       aria-label={t("organizer.page", { number: position })}
       aria-selected={selected}
       className={cn(
@@ -152,7 +162,7 @@ function PageCard({
           variant="ghost"
           size="icon-xs"
           aria-label={t("organizer.rotateLeft")}
-          onClick={act(() => onRotate(-90))}
+          onClick={act(() => onRotate(page.key, -90))}
         >
           <RotateCcwIcon />
         </Button>
@@ -160,11 +170,16 @@ function PageCard({
           variant="ghost"
           size="icon-xs"
           aria-label={t("organizer.rotateRight")}
-          onClick={act(() => onRotate(90))}
+          onClick={act(() => onRotate(page.key, 90))}
         >
           <RotateCwIcon />
         </Button>
-        <Button variant="ghost" size="icon-xs" aria-label={t("organizer.removePage")} onClick={act(onRemove)}>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("organizer.removePage")}
+          onClick={act(() => onRemove(page.key))}
+        >
           <Trash2Icon />
         </Button>
       </div>
@@ -178,7 +193,7 @@ function PageCard({
       </div>
     </div>
   );
-}
+});
 
 function Organizer({ docIds }: { docIds: string[] }) {
   const close = useOrganizer((s) => s.close);
@@ -198,44 +213,61 @@ function Organizer({ docIds }: { docIds: string[] }) {
   const [saving, setSaving] = useState(false);
 
   // Pages whose document disappeared (deleted elsewhere) are dropped.
-  const visible = pages.filter((p) => byId.has(p.documentId));
+  const visible = useMemo(() => pages.filter((p) => byId.has(p.documentId)), [pages, byId]);
+  const sortableIds = useMemo(() => visible.map((p) => p.key), [visible]);
   const sources = useMemo(() => {
     const ids = [...new Set(visible.map((p) => p.documentId))];
     return ids.flatMap((id) => byId.get(id) ?? []);
   }, [visible, byId]);
   const merging = sources.length > 1;
   const name = nameDraft ?? defaultName(sources.length ? sources : initial, replace);
-  const unchanged = isUnchanged(visible, initial);
+  const unchanged = useMemo(() => isUnchanged(visible, initial), [visible, initial]);
+
+  const visibleRef = useRef(visible);
+  const anchorRef = useRef(anchor);
+  useEffect(() => {
+    visibleRef.current = visible;
+    anchorRef.current = anchor;
+  });
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const selectOnly = (keys: string[]) => setSelected(new Set(keys));
-  const onCardClick = (key: string) => (e: MouseEvent) => {
+  const selectOnly = useCallback((keys: string[]) => setSelected(new Set(keys)), []);
+  const handleCardClick = useCallback((key: string, e: MouseEvent) => {
     if (justDropped.current) return;
-    if (e.shiftKey && anchor) {
-      selectOnly(rangeKeys(visible, anchor, key));
+    if (e.shiftKey && anchorRef.current) {
+      setSelected(new Set(rangeKeys(visibleRef.current, anchorRef.current, key)));
       return;
     }
     if (isMac ? e.metaKey : e.ctrlKey) {
-      const next = new Set(selected);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      setSelected(next);
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
     } else {
-      selectOnly([key]);
+      setSelected(new Set([key]));
     }
     setAnchor(key);
-  };
+  }, []);
 
-  const removeKeys = (keys: ReadonlySet<string>) => {
+  const removeKeys = useCallback((keys: ReadonlySet<string>) => {
     setPages((p) => removePages(p, keys));
     setSelected((s) => new Set([...s].filter((k) => !keys.has(k))));
-  };
-  const rotateKeys = (keys: ReadonlySet<string>, delta: 90 | -90) =>
-    setPages((p) => rotatePages(p, keys, delta));
+  }, []);
+  const rotateKeys = useCallback(
+    (keys: ReadonlySet<string>, delta: 90 | -90) => setPages((p) => rotatePages(p, keys, delta)),
+    [],
+  );
+  const handleRotateOne = useCallback(
+    (key: string, delta: 90 | -90) => rotateKeys(new Set([key]), delta),
+    [rotateKeys],
+  );
+  const handleRemoveOne = useCallback((key: string) => removeKeys(new Set([key])), [removeKeys]);
 
   const onDragStart = ({ active }: DragStartEvent) => {
     const key = String(active.id);
@@ -250,8 +282,10 @@ function Organizer({ docIds }: { docIds: string[] }) {
     }, 0);
     if (!over) return;
     const key = String(active.id);
+    const overKey = String(over.id);
     const moving = selected.has(key) ? selected : new Set([key]);
-    setPages((p) => movePages(p, moving, key, String(over.id)));
+    if (key === overKey || moving.has(overKey)) return;
+    setPages((p) => movePages(p, moving, key, overKey));
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -276,7 +310,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
     if (ok) close();
   };
 
-  const addable = (allDocs ?? []).filter((d) => !d.missing && isPdf(d));
+  const addable = useMemo(() => (allDocs ?? []).filter((d) => !d.missing && isPdf(d)), [allDocs]);
   const title = merging ? t("organizer.mergeTitle") : t("organizer.organizeTitle");
 
   return (
@@ -381,7 +415,7 @@ function Organizer({ docIds }: { docIds: string[] }) {
               onDragEnd={onDragEnd}
               onDragCancel={() => setDragging(null)}
             >
-              <SortableContext items={visible.map((p) => p.key)} strategy={rectSortingStrategy}>
+              <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-2 py-1">
                   {visible.map((page, i) => {
                     const doc = byId.get(page.documentId);
@@ -395,9 +429,9 @@ function Organizer({ docIds }: { docIds: string[] }) {
                         selected={selected.has(page.key)}
                         carried={dragging !== null && dragging !== page.key && selected.has(page.key)}
                         showSource={merging}
-                        onClick={onCardClick(page.key)}
-                        onRotate={(delta) => rotateKeys(new Set([page.key]), delta)}
-                        onRemove={() => removeKeys(new Set([page.key]))}
+                        onCardClick={handleCardClick}
+                        onRotate={handleRotateOne}
+                        onRemove={handleRemoveOne}
                       />
                     );
                   })}

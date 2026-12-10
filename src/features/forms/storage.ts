@@ -71,7 +71,16 @@ function apply(docId: string): void {
 }
 
 useFormStore.subscribe((state, prev) => {
-  for (const docId of bound.keys()) if (state.docs[docId] !== prev.docs[docId]) apply(docId);
+  for (const docId of bound.keys()) {
+    const cur = state.docs[docId];
+    const old = prev.docs[docId];
+    if (
+      cur !== old &&
+      (cur?.values !== old?.values || cur?.display !== old?.display || cur?.fields !== old?.fields)
+    ) {
+      apply(docId);
+    }
+  }
 });
 
 /** Connects a document's form values to its loaded pdf.js document. Returns the cleanup. */

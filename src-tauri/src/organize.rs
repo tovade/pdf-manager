@@ -118,6 +118,7 @@ pub fn compose_document<D: Deref<Target = Connection>>(
 
     // Sources in first-use order, validated, with their annotations grouped by page.
     let mut sources: Vec<DocumentRow> = Vec::new();
+    let mut source_idx: HashMap<String, usize> = HashMap::new();
     let mut by_page: HashMap<(String, i64), Vec<RawAnnotation>> = HashMap::new();
     let mut form_values: HashMap<String, Vec<FormFieldValue>> = HashMap::new();
     {
@@ -144,11 +145,12 @@ pub fn compose_document<D: Deref<Target = Connection>>(
                         .or_default()
                         .push(a);
                 }
+                source_idx.insert(row.id.clone(), sources.len());
                 sources.push(row);
             }
         }
         for spec in &request.pages {
-            let row = sources.iter().find(|r| r.id == spec.document_id);
+            let row = source_idx.get(&spec.document_id).map(|&i| &sources[i]);
             if row.is_none_or(|r| i64::from(spec.page_index) >= r.page_count) {
                 return Err(AppError::NotFound(format!(
                     "Page {} doesn't exist in “{}”.",
@@ -159,18 +161,12 @@ pub fn compose_document<D: Deref<Target = Connection>>(
         }
     }
 
-    let source_file = |id: &str| {
-        let row = sources
-            .iter()
-            .find(|r| r.id == id)
-            .expect("validated above");
-        row.source_file(paths)
-    };
+    let source_paths: Vec<PathBuf> = sources.iter().map(|r| r.source_file(paths)).collect();
     let pages: Vec<ComposePage> = request
         .pages
         .iter()
         .map(|p| ComposePage {
-            source: source_file(&p.document_id),
+            source: source_paths[source_idx[&p.document_id]].clone(),
             page_index: p.page_index,
             rotate: p.rotate,
         })
@@ -185,12 +181,13 @@ pub fn compose_document<D: Deref<Target = Connection>>(
 
     let fills: HashMap<PathBuf, Vec<FormFill>> = sources
         .iter()
-        .map(|r| {
+        .zip(&source_paths)
+        .map(|(r, path)| {
             let values = form_values
                 .get(&r.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            (r.source_file(paths), fills_of(values))
+            (path.clone(), fills_of(values))
         })
         .collect();
     let tmp = paths.tmp.join(format!("{}.pdf", new_id()));
@@ -199,7 +196,7 @@ pub fn compose_document<D: Deref<Target = Connection>>(
         .compose_pages(pages, fills, &paths.tmp, &tmp)
         .and_then(|kept| {
             kept_form = kept;
-            storage::import_file(
+            storage::import_staged_file(
                 &db(),
                 paths,
                 pdf,
@@ -207,6 +204,7 @@ pub fn compose_document<D: Deref<Target = Connection>>(
                 request.category_id.as_deref(),
                 Some(&name),
                 parent.as_deref(),
+                None,
             )
         });
     let _ = fs::remove_file(&tmp);
@@ -235,10 +233,10 @@ pub fn compose_document<D: Deref<Target = Connection>>(
                 )?;
             }
         }
-        tx.commit()?;
         if kept_form {
-            copy_form_values(&db(), &request, &form_values, &document.id)?;
+            copy_form_values(&tx, &request, &form_values, &document.id)?;
         }
+        tx.commit()?;
     }
 
     let mut deleted_ids = Vec::new();
@@ -308,7 +306,7 @@ fn copy_form_values(
             ..v.clone()
         })
         .collect();
-    forms::replace_all(conn, new_id, &values)
+    forms::replace_all_in_tx(conn, new_id, &values)
 }
 
 #[cfg(test)]
@@ -587,5 +585,38 @@ mod tests {
         ));
         assert_eq!(documents::list(&lib.conn).unwrap().len(), 1);
         assert_eq!(fs::read_dir(&lib.paths.tmp).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn compose_with_mutex_db_does_not_deadlock_when_copying_forms() {
+        let lib = library();
+        let form = add_pdf(&lib, "LockedForm");
+        let value = FormFieldValue {
+            field_name: "email".into(),
+            value: FormValue::Text {
+                value: "a@b.c".into(),
+            },
+            display: None,
+            widgets: vec![widget(0)],
+        };
+        forms::replace_all(&lib.conn, &form.id, std::slice::from_ref(&value)).unwrap();
+
+        let locked = std::sync::Mutex::new(lib.conn);
+        let out = compose_document(
+            || locked.lock().expect("no re-entrant lock"),
+            &lib.paths,
+            &FakePdf,
+            ComposeRequest {
+                pages: vec![page(&form, 0, 90)],
+                name: "LockedForm Copy".into(),
+                category_id: None,
+                delete_sources: false,
+            },
+        )
+        .unwrap();
+        let conn = locked.lock().unwrap();
+        let copied = forms::list(&conn, &out.document.id).unwrap();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(copied[0].value, value.value);
     }
 }

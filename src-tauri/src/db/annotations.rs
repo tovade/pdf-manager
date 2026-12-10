@@ -153,7 +153,7 @@ pub struct Annotation {
 }
 
 pub fn list_for_document(conn: &Connection, document_id: &str) -> AppResult<Vec<Annotation>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, document_id, page_index, z_index, payload FROM annotations
          WHERE document_id = ?1 ORDER BY page_index, z_index, created_at",
     )?;
@@ -183,10 +183,15 @@ pub fn list_for_document(conn: &Connection, document_id: &str) -> AppResult<Vec<
     Ok(out)
 }
 
-/// Inserts or replaces the given annotations (all must belong to `document_id`).
-pub fn upsert(conn: &mut Connection, document_id: &str, items: &[Annotation]) -> AppResult<()> {
-    let tx = conn.transaction()?;
+fn upsert_in_tx(tx: &Connection, document_id: &str, items: &[Annotation]) -> AppResult<()> {
     let now = now_ms();
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO annotations (id, document_id, page_index, kind, z_index, payload, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+         ON CONFLICT(id) DO UPDATE SET page_index = excluded.page_index, kind = excluded.kind,
+           z_index = excluded.z_index, payload = excluded.payload, updated_at = excluded.updated_at
+         WHERE annotations.document_id = excluded.document_id",
+    )?;
     for a in items {
         if a.document_id != document_id {
             return Err(AppError::Internal(
@@ -197,14 +202,53 @@ pub fn upsert(conn: &mut Connection, document_id: &str, items: &[Annotation]) ->
             return Err(AppError::Internal("negative page index".into()));
         }
         let payload = serde_json::to_string(&a.payload)?;
-        tx.execute(
-            "INSERT INTO annotations (id, document_id, page_index, kind, z_index, payload, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
-             ON CONFLICT(id) DO UPDATE SET page_index = excluded.page_index, kind = excluded.kind,
-               z_index = excluded.z_index, payload = excluded.payload, updated_at = excluded.updated_at
-             WHERE annotations.document_id = excluded.document_id",
-            params![a.id, document_id, a.page_index, a.payload.kind(), a.z_index, payload, now],
-        )?;
+        stmt.execute(params![
+            a.id,
+            document_id,
+            a.page_index,
+            a.payload.kind(),
+            a.z_index,
+            payload,
+            now
+        ])?;
+    }
+    Ok(())
+}
+
+fn delete_in_tx(tx: &Connection, document_id: &str, ids: &[String]) -> AppResult<()> {
+    let mut stmt =
+        tx.prepare_cached("DELETE FROM annotations WHERE id = ?1 AND document_id = ?2")?;
+    for id in ids {
+        stmt.execute(params![id, document_id])?;
+    }
+    Ok(())
+}
+
+/// Inserts or replaces the given annotations (all must belong to `document_id`).
+#[cfg(test)]
+pub fn upsert(conn: &mut Connection, document_id: &str, items: &[Annotation]) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    upsert_in_tx(&tx, document_id, items)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Applies both upserts and deletes for `document_id` in a single atomic transaction.
+pub fn save_batch(
+    conn: &mut Connection,
+    document_id: &str,
+    upserts: &[Annotation],
+    deletes: &[String],
+) -> AppResult<()> {
+    if upserts.is_empty() && deletes.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    if !upserts.is_empty() {
+        upsert_in_tx(&tx, document_id, upserts)?;
+    }
+    if !deletes.is_empty() {
+        delete_in_tx(&tx, document_id, deletes)?;
     }
     tx.commit()?;
     Ok(())
@@ -238,12 +282,17 @@ fn row_to_raw(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawAnnotation> {
     })
 }
 
-const RAW_COLUMNS: &str =
-    "id, document_id, page_index, kind, z_index, payload, created_at, updated_at";
+macro_rules! raw_columns {
+    () => {
+        "id, document_id, page_index, kind, z_index, payload, created_at, updated_at"
+    };
+}
 
 pub fn list_all_raw(conn: &Connection) -> AppResult<Vec<RawAnnotation>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {RAW_COLUMNS} FROM annotations ORDER BY document_id, page_index, z_index, created_at"
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT ",
+        raw_columns!(),
+        " FROM annotations ORDER BY document_id, page_index, z_index, created_at"
     ))?;
     let rows = stmt.query_map([], row_to_raw)?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -253,8 +302,10 @@ pub fn list_raw_for_document(
     conn: &Connection,
     document_id: &str,
 ) -> AppResult<Vec<RawAnnotation>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {RAW_COLUMNS} FROM annotations WHERE document_id = ?1 ORDER BY page_index, z_index, created_at"
+    let mut stmt = conn.prepare_cached(concat!(
+        "SELECT ",
+        raw_columns!(),
+        " FROM annotations WHERE document_id = ?1 ORDER BY page_index, z_index, created_at"
     ))?;
     let rows = stmt.query_map([document_id], row_to_raw)?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -266,31 +317,27 @@ pub fn insert_raw_if_absent(conn: &Connection, a: &RawAnnotation) -> AppResult<b
     if a.page_index < 0 {
         return Err(AppError::Internal("negative page index".into()));
     }
-    let changed = conn.execute(
+    let mut stmt = conn.prepare_cached(
         "INSERT OR IGNORE INTO annotations (id, document_id, page_index, kind, z_index, payload, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            a.id,
-            a.document_id,
-            a.page_index,
-            a.kind,
-            a.z_index,
-            a.payload,
-            a.created_at,
-            a.updated_at
-        ],
     )?;
+    let changed = stmt.execute(params![
+        a.id,
+        a.document_id,
+        a.page_index,
+        a.kind,
+        a.z_index,
+        a.payload,
+        a.created_at,
+        a.updated_at
+    ])?;
     Ok(changed > 0)
 }
 
+#[cfg(test)]
 pub fn delete(conn: &mut Connection, document_id: &str, ids: &[String]) -> AppResult<()> {
     let tx = conn.transaction()?;
-    for id in ids {
-        tx.execute(
-            "DELETE FROM annotations WHERE id = ?1 AND document_id = ?2",
-            params![id, document_id],
-        )?;
-    }
+    delete_in_tx(&tx, document_id, ids)?;
     tx.commit()?;
     Ok(())
 }

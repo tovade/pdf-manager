@@ -3,7 +3,7 @@
 use super::{AppStateRef, blocking};
 use crate::db::documents;
 use crate::db::forms::{self, FormFieldValue};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 #[tauri::command]
 #[specta::specta]
@@ -25,7 +25,9 @@ pub async fn save_form_values(
 ) -> AppResult<()> {
     blocking(&state, move |s| {
         let db = s.db();
-        documents::get(&db, &document_id)?;
+        if !documents::exists(&db, &document_id)? {
+            return Err(AppError::NotFound("Document not found".into()));
+        }
         forms::replace_all(&db, &document_id, &values)
     })
     .await

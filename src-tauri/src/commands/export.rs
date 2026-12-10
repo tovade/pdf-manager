@@ -1,5 +1,6 @@
 //! Export: write a new PDF with annotations and filled form fields flattened into the pages.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -107,15 +108,15 @@ fn fill_forms(
         tmp: None,
         drawings: Vec::new(),
     };
-    let missed = if fills.is_empty() && fillable {
-        Vec::new()
+    let missed: HashSet<String> = if fills.is_empty() && fillable {
+        HashSet::new()
     } else {
         let tmp = state.paths.tmp.join(format!("{}.pdf", new_id()));
         prepared.tmp = Some(tmp.clone());
         match state.pdf.fill_form(source, &tmp, fills, !fillable)? {
             Some(missed) => {
                 prepared.base = tmp;
-                missed
+                missed.into_iter().collect()
             }
             // No form at all: draw every saved value the old way.
             None => values.iter().map(|v| v.field_name.clone()).collect(),
@@ -127,6 +128,20 @@ fn fill_forms(
         .flat_map(|v| v.widgets)
         .collect();
     Ok(prepared)
+}
+
+/// Copies `source` atomically to `dest` via a temp file next to `dest`.
+fn copy_atomically(source: &Path, dest: &Path) -> AppResult<()> {
+    let dir = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| AppError::Io("Invalid destination folder".into()))?;
+    let tmp = dir.join(format!(".pdfshelf-export-{}.tmp", new_id()));
+    if let Err(e) = std::fs::copy(source, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    storage::place_file(&tmp, dest)
 }
 
 /// Exports the document with its annotations, and form values filled in. Form fields are
@@ -155,9 +170,10 @@ pub async fn export_document(
                 "The file for this PDF is missing, so it can't be exported.".into(),
             ));
         }
-        let prepared = fill_forms(s, &original, values, fillable_forms)?;
+        let mut prepared = fill_forms(s, &original, values, fillable_forms)?;
         let source = prepared.base.clone();
-        let form_widgets = prepared.drawings.clone();
+        let form_widgets = std::mem::take(&mut prepared.drawings);
+        let nothing_to_draw = items.is_empty() && form_widgets.is_empty();
 
         match mode {
             ExportMode::Copy { dest } => {
@@ -178,7 +194,11 @@ pub async fn export_document(
                         "Choose a different file: the original can't be overwritten.".into(),
                     ));
                 }
-                export_atomically(s, &source, &dest, items, form_widgets)?;
+                if nothing_to_draw {
+                    copy_atomically(&source, &dest)?;
+                } else {
+                    export_atomically(s, &source, &dest, items, form_widgets)?;
+                }
                 Ok(ExportResult {
                     path: dest.to_string_lossy().into_owned(),
                     document: None,
@@ -186,21 +206,33 @@ pub async fn export_document(
                 })
             }
             ExportMode::NewVersion => {
-                let tmp = s.paths.tmp.join(format!("{}.pdf", new_id()));
-                if let Err(e) = s.pdf.export(&source, &tmp, items, form_widgets) {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(e);
-                }
-                let outcome = storage::import_file(
+                let staged = if nothing_to_draw && prepared.tmp.is_some() {
+                    // `fill_form` already wrote the finished PDF into `paths.tmp`.
+                    prepared.tmp.take().expect("checked is_some")
+                } else {
+                    let tmp = s.paths.tmp.join(format!("{}.pdf", new_id()));
+                    if nothing_to_draw {
+                        if let Err(e) = std::fs::copy(&source, &tmp) {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(e.into());
+                        }
+                    } else if let Err(e) = s.pdf.export(&source, &tmp, items, form_widgets) {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err(e);
+                    }
+                    tmp
+                };
+                let outcome = storage::import_staged_file(
                     &s.db(),
                     &s.paths,
                     &s.pdf,
-                    &tmp,
+                    &staged,
                     row.category_id.as_deref(),
                     Some(&version_name(&row.display_name)),
                     Some(&row.id),
+                    None,
                 );
-                let _ = std::fs::remove_file(&tmp);
+                let _ = std::fs::remove_file(&staged);
                 let (doc, already_existed) = match outcome? {
                     ImportOutcome::Imported(r) => (r, false),
                     ImportOutcome::Duplicate(r) => (r, true),

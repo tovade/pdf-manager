@@ -61,6 +61,15 @@ pub async fn make_searchable(
             AppError::FileInUse("Text recognition is already running for another PDF.".into())
         })?;
         CANCEL.store(false, Ordering::Relaxed);
+        // Unload ONNX weights when this OCR run finishes (or errors/cancels) so idle RAM
+        // returns to baseline instead of staying resident for the rest of the session.
+        struct UnloadOnDrop<'a>(&'a crate::ocr::Ocr);
+        impl Drop for UnloadOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.unload();
+            }
+        }
+        let _unload = UnloadOnDrop(&s.ocr);
         s.ocr.ensure_ready()?;
 
         let (row, notes, values) = {
@@ -68,10 +77,7 @@ pub async fn make_searchable(
             (
                 documents::get(&db, &id)?,
                 annotations::list_raw_for_document(&db, &id)?,
-                forms::list_all_raw(&db)?
-                    .into_iter()
-                    .filter(|f| f.document_id == id)
-                    .collect::<Vec<_>>(),
+                forms::list_raw_for_document(&db, &id)?,
             )
         };
         let source = row.source_file(&s.paths);
@@ -97,7 +103,7 @@ pub async fn make_searchable(
             if stats.pages_recognized == 0 {
                 return Ok((stats, None));
             }
-            let outcome = storage::import_file(
+            let outcome = storage::import_staged_file(
                 &s.db(),
                 &s.paths,
                 &s.pdf,
@@ -105,6 +111,7 @@ pub async fn make_searchable(
                 row.category_id.as_deref(),
                 Some(&ocr_name(&row.display_name)),
                 Some(&row.id),
+                None,
             )?;
             Ok((stats, Some(outcome)))
         })();

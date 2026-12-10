@@ -36,20 +36,57 @@ export function hasText(page: PageText): boolean {
   return page.text.trim().length > 0;
 }
 
-/** Lower case without accents, one char at a time, with a map back to original offsets. */
-function fold(text: string): { folded: string; origin: number[] } {
+interface FoldedText {
+  folded: string;
+  /** Maps folded code-unit index -> original code-unit index; null when 1:1 (pure ASCII). */
+  origin: number[] | null;
+}
+
+const COMBINING_MARK = /\p{M}/gu;
+const SINGLE_COMBINING_MARK = /\p{M}/u;
+const foldedCache = new WeakMap<PageText, FoldedText>();
+
+function isAscii(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) >= 128) return false;
+  }
+  return true;
+}
+
+/** Lower case without accents, with a map back to original offsets (fast-pathing ASCII). */
+function fold(text: string): FoldedText {
+  if (isAscii(text)) {
+    return { folded: text.toLowerCase(), origin: null };
+  }
   let folded = "";
   const origin: number[] = [];
   let i = 0;
   for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if (code < 128) {
+      folded += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : ch;
+      origin.push(i);
+      i += 1;
+      continue;
+    }
     // A lone combining accent folds to nothing.
-    const f = ch.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-    origin.push(...new Array<number>(f.length).fill(i));
+    const f = ch.normalize("NFD").replace(COMBINING_MARK, "").toLowerCase();
+    let remaining = f.length;
+    while (remaining-- > 0) origin.push(i);
     folded += f;
     i += ch.length;
   }
   origin.push(i);
   return { folded, origin };
+}
+
+function foldedPage(page: PageText): FoldedText {
+  let cached = foldedCache.get(page);
+  if (!cached) {
+    cached = fold(page.text);
+    foldedCache.set(page, cached);
+  }
+  return cached;
 }
 
 /** A regex for the query (null for a blank one): folded, any whitespace run matches any other. */
@@ -67,15 +104,21 @@ export interface TextMatch {
 }
 
 export function findInPage(page: PageText, pattern: RegExp): TextMatch[] {
-  const { folded, origin } = fold(page.text);
+  const { folded, origin } = foldedPage(page);
   const out: TextMatch[] = [];
   pattern.lastIndex = 0;
   for (const m of folded.matchAll(pattern)) {
     if (!m[0]) continue;
+    if (origin === null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (end > start) out.push({ start, end });
+      continue;
+    }
     const start = origin[m.index] ?? 0;
     let end = origin[m.index + m[0].length] ?? page.text.length;
     // Keep accents that follow the last letter (decomposed text).
-    while (end < page.text.length && /\p{M}/u.test(page.text[end] ?? "")) end++;
+    while (end < page.text.length && SINGLE_COMBINING_MARK.test(page.text[end] ?? "")) end++;
     if (end > start) out.push({ start, end });
   }
   return out;
@@ -90,14 +133,27 @@ export interface RunRange {
 
 /** Splits a match into the runs it spans (skipping the joining spaces). */
 export function matchRanges(page: PageText, match: TextMatch): RunRange[] {
+  const n = page.runs.length;
+  if (!n || match.end <= match.start) return [];
+  // Binary search for the last run starting at or before match.start.
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((page.starts[mid] ?? 0) <= match.start) lo = mid;
+    else hi = mid - 1;
+  }
   const out: RunRange[] = [];
-  page.runs.forEach((run, i) => {
+  for (let i = lo; i < n; i++) {
     const start = page.starts[i] ?? 0;
+    if (start >= match.end) break;
+    const run = page.runs[i];
+    if (!run) continue;
     const end = start + run.str.length;
     const from = Math.max(match.start, start);
     const to = Math.min(match.end, end);
     if (to > from) out.push({ run: i, from: from - start, to: to - start });
-  });
+  }
   return out;
 }
 

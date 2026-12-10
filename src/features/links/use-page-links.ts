@@ -22,6 +22,7 @@ function loadPageLinks(pdf: PDFDocumentProxy, index: number, info: PageInfo): Pr
       .then((page) => page.getAnnotations({ intent: "display" }))
       .then((annotations: unknown[]) => annotations.flatMap((raw) => parseLink(raw, index, box) ?? []))
       .catch((error: unknown) => {
+        if (pages.get(index) === links) pages.delete(index);
         console.warn("Couldn't read the page's links", error);
         return [];
       });

@@ -37,6 +37,7 @@ fn config(width_px: i32) -> PdfRenderConfig {
         .set_maximum_height(width_px * 4)
         .set_clear_color(PdfColor::WHITE)
         .render_form_data(true)
+        .limit_render_image_cache_size(true)
 }
 
 /// A page rendered for recognition: RGB bytes plus the width it was rendered at.
@@ -68,11 +69,11 @@ pub fn render_page(
     let bitmap = page
         .render_with_config(&config(render_width))
         .map_err(pdf_err)?;
-    let image = bitmap.as_image().map_err(pdf_err)?.to_rgb8();
+    let (width, height, rgb) = super::bitmap_to_rgb8(&bitmap)?;
     Ok(Some(OcrImage {
-        width: image.width(),
-        height: image.height(),
-        rgb: image.into_raw(),
+        width,
+        height,
+        rgb,
         render_width,
     }))
 }
@@ -92,6 +93,15 @@ fn needs_ocr(page: &PdfPage<'_>) -> AppResult<bool> {
     Ok(page_area > 0.0 && image_area(page.objects().iter()) / page_area >= SCAN_COVERAGE)
 }
 
+/// True if any object in `objects` (including nested Form XObjects) is an image.
+fn has_image<'a>(mut objects: impl Iterator<Item = PdfPageObject<'a>>) -> bool {
+    objects.any(|object| match &object {
+        PdfPageObject::Image(_) => true,
+        PdfPageObject::XObjectForm(form) => has_image(form.iter()),
+        _ => false,
+    })
+}
+
 /// Total area (points²) of the images among `objects`; a form XObject that holds an image
 /// counts with its own bounds.
 fn image_area<'a>(objects: impl Iterator<Item = PdfPageObject<'a>>) -> f64 {
@@ -99,7 +109,7 @@ fn image_area<'a>(objects: impl Iterator<Item = PdfPageObject<'a>>) -> f64 {
         .map(|object| {
             let is_image = match &object {
                 PdfPageObject::Image(_) => true,
-                PdfPageObject::XObjectForm(form) => image_area(form.iter()) > 0.0,
+                PdfPageObject::XObjectForm(form) => has_image(form.iter()),
                 _ => false,
             };
             match object.bounds() {
@@ -169,25 +179,57 @@ fn len(v: Vec2) -> f64 {
     v.0.hypot(v.1)
 }
 
+/// Affine pixel→page-point transform cached once per page instead of calling
+/// `FPDF_DeviceToPage` four times per recognized word.
+struct PixelToPage {
+    origin: Vec2,
+    dx: Vec2,
+    dy: Vec2,
+}
+
+impl PixelToPage {
+    fn for_page(page: &PdfPage<'_>, cfg: &PdfRenderConfig) -> AppResult<Self> {
+        const STEP: i32 = 1024;
+        let sample = |x: i32, y: i32| -> AppResult<Vec2> {
+            let (px, py) = page.pixels_to_points(x, y, cfg).map_err(pdf_err)?;
+            Ok((f64::from(px.value), f64::from(py.value)))
+        };
+        let origin = sample(0, 0)?;
+        let right = sample(STEP, 0)?;
+        let down = sample(0, STEP)?;
+        let inv = 1.0 / f64::from(STEP);
+        Ok(Self {
+            origin,
+            dx: ((right.0 - origin.0) * inv, (right.1 - origin.1) * inv),
+            dy: ((down.0 - origin.0) * inv, (down.1 - origin.1) * inv),
+        })
+    }
+
+    fn map(&self, x: i32, y: i32) -> Vec2 {
+        let fx = f64::from(x);
+        let fy = f64::from(y);
+        (
+            self.origin.0 + self.dx.0 * fx + self.dy.0 * fy,
+            self.origin.1 + self.dx.1 * fx + self.dy.1 * fy,
+        )
+    }
+}
+
 fn add_word<'a>(
     doc: &PdfDocument<'a>,
     page: &mut PdfPage<'a>,
     font: PdfFontToken,
-    cfg: &PdfRenderConfig,
+    to_page: &PixelToPage,
     word: &OcrWord,
     existing: &[Rect],
 ) -> AppResult<()> {
     let [l, t, r, b] = word.rect;
-    let to_page = |x: i32, y: i32| -> AppResult<Vec2> {
-        let (px, py) = page.pixels_to_points(x, y, cfg).map_err(pdf_err)?;
-        Ok((f64::from(px.value), f64::from(py.value)))
-    };
     // Display corners → user space; this also accounts for page rotation and crop box.
     let (tl, tr, bl, br) = (
-        to_page(l, t)?,
-        to_page(r, t)?,
-        to_page(l, b)?,
-        to_page(r, b)?,
+        to_page.map(l, t),
+        to_page.map(r, t),
+        to_page.map(l, b),
+        to_page.map(r, b),
     );
     let (width, height) = (len(sub(tr, tl)), len(sub(tl, bl)));
     if width < 0.5 || height < 0.5 {
@@ -255,12 +297,13 @@ pub fn add_text_layer(
         let existing = existing_text_boxes(&page)?;
         page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
         let cfg = config(p.render_width);
+        let to_page = PixelToPage::for_page(&page, &cfg)?;
         for word in &p.words {
-            add_word(&doc, &mut page, font, &cfg, word, &existing)?;
+            add_word(&doc, &mut page, font, &to_page, word, &existing)?;
         }
         page.regenerate_content().map_err(pdf_err)?;
     }
-    doc.save_to_file(dest).map_err(pdf_err)
+    super::save_buffered(&doc, dest)
 }
 
 /// Test helper: an image-only copy of `source` (like a scan), rendered at 150 dpi.

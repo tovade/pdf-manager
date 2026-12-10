@@ -45,6 +45,7 @@ import { ensureTextFont, MIN_TEXT_WIDTH, relayoutText } from "./text-layout";
 const HIT_TOLERANCE_PX = 5;
 const HANDLE_PX = 8;
 const NEW_TEXT_WIDTH = 220;
+const NO_ITEMS: readonly Annotation[] = Object.freeze([]);
 
 type Gesture =
   | { kind: "draw"; tool: Tool; start: Point; points: StrokePoint[] }
@@ -87,7 +88,8 @@ export const AnnotationLayer = memo(function AnnotationLayer({
   const scale = CSS_PER_PT * zoom;
   const matrix = userToDisplayMatrix(box);
 
-  const doc = useAnnotationStore((s) => s.docs[docId]);
+  const loaded = useAnnotationStore((s) => s.docs[docId] !== undefined);
+  const items = useAnnotationStore((s) => s.docs[docId]?.byPage[pageIndex] ?? NO_ITEMS);
   const commit = useAnnotationStore((s) => s.commit);
   const tool = useToolStore((s) => s.tool);
   const selected = useAnnotationUi((s) => (s.docId === docId ? s.selected : NO_SELECTION));
@@ -105,37 +107,43 @@ export const AnnotationLayer = memo(function AnnotationLayer({
     void ensureTextFont();
   }, []);
 
-  const items = useMemo(
-    () =>
-      Object.values(doc?.items ?? {})
-        .filter((a) => a.pageIndex === pageIndex)
-        .sort((a, b) => a.zIndex - b.zIndex),
-    [doc?.items, pageIndex],
-  );
-  const shown = (preview ? items.map((a) => preview[a.id] ?? a) : items).filter((a) => !erasing?.has(a.id));
-  const selectedOnPage = shown.filter((a) => selected.includes(a.id));
+  const shown =
+    preview || erasing
+      ? (preview ? items.map((a) => preview[a.id] ?? a) : items).filter((a) => !erasing?.has(a.id))
+      : items;
+  const selectedOnPage = selected.length ? shown.filter((a) => selected.includes(a.id)) : NO_ITEMS;
 
-  if (!doc) return null;
+  if (!loaded) return null;
 
   const settings = () => useToolStore.getState();
   const tolerance = HIT_TOLERANCE_PX / scale;
 
-  const displayPoint = (e: { clientX: number; clientY: number }): [number, number] => {
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return [0, 0];
-    return [(e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale];
-  };
+  const displayPointFromRect = (
+    rect: DOMRect | undefined,
+    e: { clientX: number; clientY: number },
+  ): [number, number] => (rect ? [(e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale] : [0, 0]);
+  const displayPoint = (e: { clientX: number; clientY: number }): [number, number] =>
+    displayPointFromRect(svgRef.current?.getBoundingClientRect(), e);
   const userPoint = (e: { clientX: number; clientY: number }) => displayToUser(box, displayPoint(e));
 
-  const topHit = (p: Point) => [...shown].reverse().find((a) => hitTest(a.payload, box, p, tolerance));
+  const topHit = (p: Point) => {
+    for (let i = shown.length - 1; i >= 0; i--) {
+      const a = shown[i];
+      if (a && hitTest(a.payload, box, p, tolerance)) return a;
+    }
+    return undefined;
+  };
 
-  const newAnnotation = (payload: AnnotationPayload): Annotation => ({
-    id: crypto.randomUUID(),
-    documentId: docId,
-    pageIndex,
-    zIndex: nextZ(doc, pageIndex),
-    payload,
-  });
+  const newAnnotation = (payload: AnnotationPayload): Annotation => {
+    const doc = useAnnotationStore.getState().docs[docId];
+    return {
+      id: crypto.randomUUID(),
+      documentId: docId,
+      pageIndex,
+      zIndex: doc ? nextZ(doc, pageIndex) : 0,
+      payload,
+    };
+  };
 
   const changes = (pairs: [Annotation, Annotation | null][]): Change[] =>
     pairs.map(([before, after]) => ({ id: before.id, before, after }));
@@ -279,15 +287,16 @@ export const AnnotationLayer = memo(function AnnotationLayer({
     const g = gesture.current;
     if (!g) return;
     if (g.kind === "draw") {
+      const rect = svgRef.current?.getBoundingClientRect();
       if (g.tool === "pen" || g.tool === "highlighter") {
         // Coalesced events give smooth strokes even when moves arrive faster than frames.
         const events = e.nativeEvent.getCoalescedEvents();
         for (const ev of events.length ? events : [e.nativeEvent]) {
-          const [x, y] = userPoint(ev);
+          const [x, y] = displayToUser(box, displayPointFromRect(rect, ev));
           g.points.push([x, y, pressureOf(ev)]);
         }
       }
-      setDraft(draftFor(g, userPoint(e), e.shiftKey));
+      setDraft(draftFor(g, displayToUser(box, displayPointFromRect(rect, e)), e.shiftKey));
     } else if (g.kind === "move") {
       const [cx, cy] = displayPoint(e);
       const [du, dv] = displayDeltaToUser(box, [cx - g.start[0], cy - g.start[1]]);

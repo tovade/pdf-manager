@@ -59,18 +59,42 @@ export function baselineOffset(i: number, fontSize: number): number {
 }
 
 let canvasCtx: CanvasRenderingContext2D | null = null;
+let lastCanvasFont = "";
+let fontLoaded = false;
+let fontPromise: Promise<unknown> | null = null;
 
 /** Measures with the bundled annotation font (call `ensureTextFont()` first). */
 export function canvasMeasure(fontSize: number): Measure {
   canvasCtx ??= document.createElement("canvas").getContext("2d");
   const ctx = canvasCtx;
   if (!ctx) return (s) => s.length * fontSize * 0.55;
-  ctx.font = `${fontSize}px "${TEXT_FONT_FAMILY}"`;
-  return (s) => ctx.measureText(s).width;
+  const font = `${fontSize}px "${TEXT_FONT_FAMILY}"`;
+  return (s) => {
+    if (lastCanvasFont !== font) {
+      ctx.font = font;
+      lastCanvasFont = font;
+    }
+    return ctx.measureText(s).width;
+  };
+}
+
+export function isTextFontReady(): boolean {
+  return fontLoaded;
 }
 
 export function ensureTextFont(): Promise<unknown> {
-  return document.fonts.load(`16px "${TEXT_FONT_FAMILY}"`);
+  if (fontLoaded) return Promise.resolve();
+  fontPromise ??= document.fonts.load(`16px "${TEXT_FONT_FAMILY}"`).then(
+    (res) => {
+      fontLoaded = true;
+      return res;
+    },
+    (err: unknown) => {
+      fontPromise = null;
+      throw err;
+    },
+  );
+  return fontPromise;
 }
 
 /** Lays out text for a box `width` points wide; returns the wrapped lines and box height. */

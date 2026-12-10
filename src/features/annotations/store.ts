@@ -65,7 +65,11 @@ export const useAnnotationStore = create<AnnotationStore>()((set, get) => ({
       return { ...next, status: next.dirty.size ? "pending" : "saved" };
     }),
   forget: (docIds) =>
-    set((s) => ({ docs: Object.fromEntries(Object.entries(s.docs).filter(([id]) => !docIds.includes(id))) })),
+    set((s) => {
+      if (!docIds.some((id) => id in s.docs)) return s;
+      const drop = new Set(docIds);
+      return { docs: Object.fromEntries(Object.entries(s.docs).filter(([id]) => !drop.has(id))) };
+    }),
 }));
 
 // ---- tools ----------------------------------------------------------------------------
@@ -162,9 +166,13 @@ interface AnnotationUi {
 
 export const useAnnotationUi = create<AnnotationUi>()((set) => ({
   docId: null,
-  selected: [],
+  selected: NO_SELECTION,
   editing: null,
-  select: (docId, selected) => set({ docId, selected, editing: null }),
-  setEditing: (docId, editing) => set({ docId, editing, selected: editing ? [editing] : [] }),
-  clear: () => set({ selected: [], editing: null }),
+  select: (docId, selected) =>
+    set({ docId, selected: selected.length ? selected : NO_SELECTION, editing: null }),
+  setEditing: (docId, editing) => set({ docId, editing, selected: editing ? [editing] : NO_SELECTION }),
+  clear: () =>
+    set((s) =>
+      s.selected.length === 0 && s.editing === null ? s : { selected: NO_SELECTION, editing: null },
+    ),
 }));

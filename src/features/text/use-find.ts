@@ -6,7 +6,7 @@ import type { PageInfo } from "@/features/viewer/pdf";
 import { isMac } from "@/stores/selection";
 
 import { selectedPdfText } from "./clipboard";
-import { closeSearch, docSearch, openSearch, stepHit, useDocSearch } from "./search-store";
+import { closeSearch, docSearch, openSearch, stepHit, stopSearch, useSearchStore } from "./search-store";
 
 /**
  * Find in document for the active viewer tab: ⌘/Ctrl+F opens the find bar (with the selected
@@ -19,7 +19,15 @@ export function useFindInDocument(
   navigateTo: (to: DocPosition) => void,
 ) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const search = useDocSearch(docId);
+  const open = useSearchStore((s) => s.docs[docId]?.open ?? false);
+  const query = useSearchStore((s) => s.docs[docId]?.query ?? "");
+  const current = useSearchStore((s) => s.docs[docId]?.current ?? -1);
+  const hit = useSearchStore((s) => {
+    const d = s.docs[docId];
+    return d && d.current >= 0 ? d.hits[d.current] : undefined;
+  });
+
+  useEffect(() => () => stopSearch(docId), [docId]);
 
   const openFind = useCallback(() => {
     const selected = selectedPdfText().replace(/\s+/g, " ").trim();
@@ -50,8 +58,6 @@ export function useFindInDocument(
   }, [isActive, docId, openFind]);
 
   // Scroll to the current hit when it changes.
-  const { hits, current, query } = search;
-  const hit = current >= 0 ? hits[current] : undefined;
   const shownKey = useRef("");
   useEffect(() => {
     const key = `${query}#${String(current)}`;
@@ -65,5 +71,5 @@ export function useFindInDocument(
 
   const close = useCallback(() => closeSearch(docId), [docId]);
 
-  return { open: search.open, inputRef, openFind, close };
+  return { open, inputRef, openFind, close };
 }

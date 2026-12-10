@@ -94,4 +94,22 @@ describe("autosave bookkeeping", () => {
     expect(nextZ(doc, 0)).toBe(4);
     expect(nextZ(doc, 2)).toBe(0);
   });
+
+  it("keeps byPage sorted by zIndex and preserves references for untouched pages", () => {
+    const p0a = ann("p0a", 0, 0, 5);
+    const p0b = ann("p0b", 0, 0, 1);
+    const p1 = ann("p1", 0, 1, 2);
+    const doc = emptyDoc([p0a, p0b, p1]);
+    expect(doc.byPage[0]?.map((a) => a.id)).toEqual(["p0b", "p0a"]);
+    const page1Ref = doc.byPage[1];
+
+    const p0c = ann("p0c", 0, 0, 3);
+    const next = commit(doc, [{ id: "p0c", before: null, after: p0c }]);
+    expect(next.byPage[0]?.map((a) => a.id)).toEqual(["p0b", "p0c", "p0a"]);
+    expect(next.byPage[1]).toBe(page1Ref);
+
+    const undone = undo(next);
+    expect(undone.byPage[0]?.map((a) => a.id)).toEqual(["p0b", "p0a"]);
+    expect(undone.byPage[1]).toBe(page1Ref);
+  });
 });

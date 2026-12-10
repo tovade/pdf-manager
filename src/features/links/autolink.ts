@@ -12,7 +12,7 @@ export interface FoundAddress {
 }
 
 const WEB = /\b(?:https?:\/\/|www\.)[^\s<>"'`{}|\\^]+/gi;
-const EMAIL = /[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi;
+const EMAIL = /(?<![\w.+-])[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi;
 /** Punctuation that ends a sentence rather than the address. */
 const TRAILING = /[.,;:!?'"*]+$/;
 

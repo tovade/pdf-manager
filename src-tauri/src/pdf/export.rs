@@ -439,7 +439,7 @@ pub fn export(
         page.regenerate_content().map_err(pdf_err)?;
     }
 
-    doc.save_to_file(dest).map_err(pdf_err)
+    super::save_buffered(&doc, dest)
 }
 
 #[cfg(test)]

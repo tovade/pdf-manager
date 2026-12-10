@@ -24,10 +24,16 @@ export interface FormCommand {
 export interface DocForms {
   /** The document's fillable fields ([] when it has no form). */
   fields: FormField[];
+  /** O(1) lookup by field name. */
+  fieldsByName: ReadonlyMap<string, FormField>;
+  /** Subset of `fields` with a format script. */
+  formattedFields: readonly FormField[];
   /** Values the user entered (fields not listed show the PDF's own value). */
   values: Record<string, FormValue>;
   /** Formatted text for fields with a format script (e.g. "$1,234.50"). */
   display: Record<string, string>;
+  /** Per-page canvas render revision (bumped only for pages whose non-signature fields changed). */
+  pageRevisions: Readonly<Record<number, number>>;
   /** Calculated fields, in the order the PDF says to compute them. */
   calcOrder: string[];
   /** Push buttons that reset fields. */
@@ -91,13 +97,18 @@ function put(
   return sameValue(value, field.initial) ? others : { ...others, [field.name]: value };
 }
 
+const EMPTY_DISPLAY: Record<string, string> = {};
+const EMPTY_PAGE_REVISIONS: Readonly<Record<number, number>> = {};
+
 /** Re-runs the calculated fields (in calculation order) on top of `values`. */
 export function runCalculations(
   fields: readonly FormField[],
   calcOrder: readonly string[],
   values: Record<string, FormValue>,
+  fieldsByName?: ReadonlyMap<string, FormField>,
 ): Record<string, FormValue> {
-  const byName = new Map(fields.map((f) => [f.name, f]));
+  if (!calcOrder.length) return values;
+  const byName = fieldsByName ?? new Map(fields.map((f) => [f.name, f]));
   let out = values;
   for (const name of calcOrder) {
     const field = byName.get(name);
@@ -117,14 +128,59 @@ export function displayOf(
   fields: readonly FormField[],
   values: Record<string, FormValue>,
 ): Record<string, string> {
-  const out: Record<string, string> = {};
+  let out: Record<string, string> | null = null;
   for (const f of fields) {
     const format = f.scripts.format;
     if (!format) continue;
     const shown = formatValue(format, textOf(values[f.name] ?? f.initial));
-    if (shown !== null) out[f.name] = shown;
+    if (shown !== null) {
+      out ??= {};
+      out[f.name] = shown;
+    }
   }
-  return out;
+  return out ?? EMPTY_DISPLAY;
+}
+
+function sameDisplay(a: Record<string, string>, b: Record<string, string>): boolean {
+  if (a === b) return true;
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  for (const k of keysA) if (a[k] !== b[k]) return false;
+  return true;
+}
+
+function nextDisplay(
+  formattedFields: readonly FormField[],
+  values: Record<string, FormValue>,
+  prev: Record<string, string>,
+): Record<string, string> {
+  if (!formattedFields.length) return prev;
+  const computed = displayOf(formattedFields, values);
+  return sameDisplay(prev, computed) ? prev : computed;
+}
+
+function bumpPageRevisions(
+  prev: Readonly<Record<number, number>>,
+  byName: ReadonlyMap<string, FormField>,
+  edits: readonly FormEdit[],
+  prevDisplay: Record<string, string>,
+  curDisplay: Record<string, string>,
+): Readonly<Record<number, number>> {
+  const pages = new Set<number>();
+  const addField = (name: string) => {
+    const field = byName.get(name);
+    if (!field || field.kind === "signature") return;
+    for (const w of field.widgets) pages.add(w.pageIndex);
+  };
+  for (const e of edits) addField(e.fieldName);
+  if (prevDisplay !== curDisplay) {
+    for (const k of Object.keys(prevDisplay)) if (prevDisplay[k] !== curDisplay[k]) addField(k);
+    for (const k of Object.keys(curDisplay)) if (prevDisplay[k] !== curDisplay[k]) addField(k);
+  }
+  if (!pages.size) return prev;
+  const next: Record<number, number> = { ...prev };
+  for (const p of pages) next[p] = (next[p] ?? 0) + 1;
+  return next;
 }
 
 /** The edits that turn `before` into `after`. */
@@ -133,12 +189,14 @@ function diff(
   before: Record<string, FormValue>,
   after: Record<string, FormValue>,
 ): FormEdit[] {
-  return fields.flatMap((f) => {
+  const out: FormEdit[] = [];
+  for (const f of fields) {
     const b = before[f.name] ?? null;
     const a = after[f.name] ?? null;
-    if (b === a || (b && a && sameValue(b, a))) return [];
-    return [{ fieldName: f.name, before: b, after: a }];
-  });
+    if (b === a || (b && a && sameValue(b, a))) continue;
+    out.push({ fieldName: f.name, before: b, after: a });
+  }
+  return out;
 }
 
 /** Merges a follow-up command into the previous one (same typing session). */
@@ -164,21 +222,35 @@ export const useFormStore = create<FormStore>()((set) => ({
   load: (docId, fields, saved, calcOrder, resets = []) =>
     set((s) => {
       if (s.docs[docId]) return {};
-      const names = new Set(fields.map((f) => f.name));
+      const fieldsByName = new Map(fields.map((f) => [f.name, f]));
+      const formattedFields = fields.filter((f) => Boolean(f.scripts.format));
       const values: Record<string, FormValue> = {};
-      for (const v of saved) if (names.has(v.fieldName)) values[v.fieldName] = v.value;
+      for (const v of saved) if (fieldsByName.has(v.fieldName)) values[v.fieldName] = v.value;
       // Calculated fields without an explicit order run in document order.
+      const orderSet = new Set(calcOrder ?? []);
       const order = [
-        ...(calcOrder ?? []).filter((n) => names.has(n)),
-        ...fields.filter((f) => f.scripts.calculate && !calcOrder?.includes(f.name)).map((f) => f.name),
+        ...(calcOrder ?? []).filter((n) => fieldsByName.has(n)),
+        ...fields.filter((f) => f.scripts.calculate && !orderSet.has(f.name)).map((f) => f.name),
       ];
+      let pageRevisions: Record<number, number> | null = null;
+      for (const name of Object.keys(values)) {
+        const field = fieldsByName.get(name);
+        if (!field || field.kind === "signature") continue;
+        for (const w of field.widgets) {
+          pageRevisions ??= {};
+          pageRevisions[w.pageIndex] = 1;
+        }
+      }
       return {
         docs: {
           ...s.docs,
           [docId]: {
             fields,
+            fieldsByName,
+            formattedFields,
             values,
-            display: displayOf(fields, values),
+            display: displayOf(formattedFields, values),
+            pageRevisions: pageRevisions ?? EMPTY_PAGE_REVISIONS,
             calcOrder: order,
             resets,
             undo: [],
@@ -198,13 +270,13 @@ export const useFormStore = create<FormStore>()((set) => ({
         let values = doc.values;
         let applied = 0;
         for (const c of changes) {
-          const field = doc.fields.find((f) => f.name === c.fieldName);
+          const field = doc.fieldsByName.get(c.fieldName);
           if (!field || field.readOnly) continue;
           values = put(values, field, c.value);
           applied++;
         }
         if (!applied) return doc;
-        values = runCalculations(doc.fields, doc.calcOrder, values);
+        values = runCalculations(doc.fields, doc.calcOrder, values, doc.fieldsByName);
         const edits = diff(doc.fields, doc.values, values);
         if (!edits.length) return doc;
         const last = doc.undo.at(-1);
@@ -213,10 +285,12 @@ export const useFormStore = create<FormStore>()((set) => ({
         const undo = continues
           ? [...doc.undo.slice(0, -1), { session, edits: merge(last.edits, edits) }]
           : [...doc.undo, { session, edits }].slice(-MAX_FORM_HISTORY);
+        const display = nextDisplay(doc.formattedFields, values, doc.display);
         return {
           ...doc,
           values,
-          display: displayOf(doc.fields, values),
+          display,
+          pageRevisions: bumpPageRevisions(doc.pageRevisions, doc.fieldsByName, edits, doc.display, display),
           undo,
           redo: [],
           revision: doc.revision + 1,
@@ -232,10 +306,18 @@ export const useFormStore = create<FormStore>()((set) => ({
         const command = doc.undo.at(-1);
         if (!command) return doc;
         const values = applySide(doc.values, command.edits, "before");
+        const display = nextDisplay(doc.formattedFields, values, doc.display);
         return {
           ...doc,
           values,
-          display: displayOf(doc.fields, values),
+          display,
+          pageRevisions: bumpPageRevisions(
+            doc.pageRevisions,
+            doc.fieldsByName,
+            command.edits,
+            doc.display,
+            display,
+          ),
           undo: doc.undo.slice(0, -1),
           redo: [...doc.redo, command],
           revision: doc.revision + 1,
@@ -249,10 +331,18 @@ export const useFormStore = create<FormStore>()((set) => ({
         const command = doc.redo.at(-1);
         if (!command) return doc;
         const values = applySide(doc.values, command.edits, "after");
+        const display = nextDisplay(doc.formattedFields, values, doc.display);
         return {
           ...doc,
           values,
-          display: displayOf(doc.fields, values),
+          display,
+          pageRevisions: bumpPageRevisions(
+            doc.pageRevisions,
+            doc.fieldsByName,
+            command.edits,
+            doc.display,
+            display,
+          ),
           undo: [...doc.undo, { ...command, session: null }],
           redo: doc.redo.slice(0, -1),
           revision: doc.revision + 1,
@@ -272,5 +362,9 @@ export const useFormStore = create<FormStore>()((set) => ({
       })),
     ),
   forget: (docIds) =>
-    set((s) => ({ docs: Object.fromEntries(Object.entries(s.docs).filter(([id]) => !docIds.includes(id))) })),
+    set((s) => {
+      if (!docIds.some((id) => id in s.docs)) return s;
+      const drop = new Set(docIds);
+      return { docs: Object.fromEntries(Object.entries(s.docs).filter(([id]) => !drop.has(id))) };
+    }),
 }));

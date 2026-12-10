@@ -106,7 +106,7 @@ pub fn run() {
             let paths = Paths::new(app.path().app_data_dir()?)?;
             paths.clean_tmp();
             let writer = db::open(&paths.db_file())?;
-            let reader = db::open(&paths.db_file())?;
+            let reader = db::open_readonly(&paths.db_file())?;
             // Opened (not imported) PDFs only live for one session.
             db::documents::delete_externals(&writer)?;
             let pdf = PdfWorker::spawn(pdf::library_path(app.path().resource_dir().ok()));

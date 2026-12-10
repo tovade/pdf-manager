@@ -1,4 +1,4 @@
-import { AnnotationMode, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
+import { AnnotationMode, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from "pdfjs-dist";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { t } from "@/lib/i18n";
@@ -9,15 +9,22 @@ import type { PageInfo } from "./pdf";
 /** Delay before re-rendering after a zoom change (the old bitmap is stretched meanwhile). */
 const RERENDER_DELAY_MS = 120;
 
+/** Zeroing dimensions synchronously releases the backing bitmap/GPU texture before GC runs. */
+function disposeCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+  canvas.remove();
+}
+
 interface PageViewProps {
   pdf: PDFDocumentProxy;
   index: number;
   info: PageInfo;
   zoom: number;
-  /** Changes when form values change, so the page is re-rendered to show them. */
-  renderKey?: string;
-  /** Overlay content (annotations), positioned over the page. */
-  children?: ReactNode;
+  /** Changes when form values on this page change, so the page re-renders to show them. */
+  renderKey?: number;
+  /** Renders the overlay content (annotations, text, links, forms) positioned over the page. */
+  renderOverlay?: (index: number, info: PageInfo, zoom: number) => ReactNode;
 }
 
 /**
@@ -30,9 +37,10 @@ export const PageView = memo(function PageView({
   info,
   zoom,
   renderKey,
-  children,
+  renderOverlay,
 }: PageViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<PDFPageProxy | null>(null);
   const renderedZoom = useRef<number | null>(null);
   const [error, setError] = useState(false);
   const cssW = info.width * CSS_PER_PT * zoom;
@@ -49,6 +57,7 @@ export const PageView = memo(function PageView({
     const render = async () => {
       const page = await pdf.getPage(index + 1);
       if (isCancelled()) return;
+      pageRef.current = page;
       const scale = outputScale(cssW, cssH, window.devicePixelRatio || 1);
       const viewport = page.getViewport({ scale: CSS_PER_PT * zoom * scale });
       const canvas = document.createElement("canvas");
@@ -58,9 +67,18 @@ export const PageView = memo(function PageView({
       canvas.setAttribute("aria-hidden", "true");
       // Form fields are drawn with the values in pdf.annotationStorage (see forms/storage.ts).
       task = page.render({ canvas, viewport, annotationMode: AnnotationMode.ENABLE_STORAGE });
-      await task.promise;
-      if (isCancelled()) return;
-      host.querySelector("canvas")?.remove();
+      try {
+        await task.promise;
+      } catch (e: unknown) {
+        disposeCanvas(canvas);
+        throw e;
+      }
+      if (isCancelled()) {
+        disposeCanvas(canvas);
+        return;
+      }
+      const prev = host.querySelector("canvas");
+      if (prev) disposeCanvas(prev);
       host.prepend(canvas);
       renderedZoom.current = zoom;
       setError(false);
@@ -82,13 +100,17 @@ export const PageView = memo(function PageView({
     };
   }, [pdf, index, zoom, cssW, cssH, renderKey]);
 
-  // Free the page's decoded resources when it scrolls out of the virtual window.
-  useEffect(
-    () => () => {
-      void pdf.getPage(index + 1).then((p) => p.cleanup());
-    },
-    [pdf, index],
-  );
+  // Free the canvas backing store and decoded page resources when leaving the virtual window.
+  useEffect(() => {
+    const host = hostRef.current;
+    return () => {
+      const existing = host?.querySelector("canvas");
+      if (existing) disposeCanvas(existing);
+      pageRef.current?.cleanup();
+      pageRef.current = null;
+      renderedZoom.current = null;
+    };
+  }, [pdf, index]);
 
   return (
     <div
@@ -104,7 +126,7 @@ export const PageView = memo(function PageView({
           {t("viewer.pageRenderFailed")}
         </div>
       )}
-      {children}
+      {renderOverlay?.(index, info, zoom)}
     </div>
   );
 });
