@@ -135,6 +135,16 @@ impl PdfWorker {
         Self { tx }
     }
 
+    /// PDFium can only be initialized once per process, so tests share one worker thread.
+    #[cfg(test)]
+    pub fn shared() -> Self {
+        static WORKER: std::sync::OnceLock<PdfWorker> = std::sync::OnceLock::new();
+        let worker = WORKER.get_or_init(|| Self::spawn(super::library_path(None)));
+        Self {
+            tx: worker.tx.clone(),
+        }
+    }
+
     fn call<T>(&self, make: impl FnOnce(mpsc::Sender<AppResult<T>>) -> Job) -> AppResult<T> {
         let (reply, rx) = mpsc::channel();
         self.tx

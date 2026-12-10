@@ -88,7 +88,7 @@ mod tests {
     /// PDFium can only be initialized once per process, so tests share one worker.
     fn worker() -> &'static PdfWorker {
         static WORKER: OnceLock<PdfWorker> = OnceLock::new();
-        WORKER.get_or_init(|| PdfWorker::spawn(super::library_path(None)))
+        WORKER.get_or_init(PdfWorker::shared)
     }
 
     /// Exercises the real PDFium library (fetched by `bun run fetch-pdfium`).
