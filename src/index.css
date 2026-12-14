@@ -478,6 +478,8 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    /* Pinch zoom is enabled in WebView2 for touchpads; keep touchscreen pinch from scaling the UI. */
+    touch-action: pan-x pan-y;
   }
   html,
   body,

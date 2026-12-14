@@ -2739,6 +2739,8 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
  "uuid",
+ "webview2-com",
+ "windows-core",
  "zip",
 ]
 

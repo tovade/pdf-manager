@@ -12,6 +12,7 @@ mod protocol;
 mod searchable;
 mod state;
 mod storage;
+mod webview;
 
 use std::sync::Arc;
 
@@ -102,6 +103,9 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .setup(move |app| {
             builder.mount_events(app);
+            if let Some(window) = app.get_webview_window("main") {
+                webview::enable_pinch_zoom(&window);
+            }
 
             let paths = Paths::new(app.path().app_data_dir()?)?;
             paths.clean_tmp();

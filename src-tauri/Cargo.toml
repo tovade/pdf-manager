@@ -37,6 +37,11 @@ ocrs = "0.14"
 rten = { version = "0.28", default-features = false }
 tauri-plugin-single-instance = "2.5"
 
+[target.'cfg(windows)'.dependencies]
+# Same versions Tauri/wry use (see webview.rs); keep them in step when Tauri is upgraded.
+webview2-com = "0.39"
+windows-core = "0.62"
+
 [dev-dependencies]
 tempfile = "3"
 
