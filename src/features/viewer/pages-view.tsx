@@ -27,6 +27,7 @@ import {
   scrollTopFor,
   type FitMode,
   type ScrollAnchor,
+  wheelZoomFactor,
 } from "./layout";
 import { PageView } from "./page-view";
 import type { PageInfo } from "./pdf";
@@ -115,17 +116,51 @@ export const PagesView = memo(function PagesView({
     updateRange();
   }, [zoom, width, pages, offsets, updateRange]);
 
-  // Ctrl/⌘ + wheel (and trackpad pinch, which arrives as ctrl+wheel) zooms around the pointer.
+  // Wheel zoom keeps an unrounded running target: a touchpad pinch sends many tiny events,
+  // often several before React re-renders, and each must build on the last one instead of
+  // being rounded away. The target resets when the zoom changes some other way.
+  const zoomTarget = useRef(zoom);
+  const lastRequested = useRef(zoom);
+  useEffect(() => {
+    if (zoom === lastRequested.current) return;
+    zoomTarget.current = zoom;
+    lastRequested.current = zoom;
+  }, [zoom]);
+
+  // A pinch arrives as ctrl+wheel without Ctrl being pressed; track the real key to tell them apart.
+  const ctrlHeld = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Control") ctrlHeld.current = e.type === "keydown";
+    };
+    const onBlur = () => {
+      ctrlHeld.current = false;
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  // Ctrl/⌘ + wheel and touchpad pinch zoom around the pointer.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
+      const pinch = e.ctrlKey && !ctrlHeld.current;
+      zoomTarget.current = clampZoom(zoomTarget.current * wheelZoomFactor(e.deltaY, e.deltaMode, pinch));
+      const next = Math.round(zoomTarget.current * 100) / 100;
+      if (next === lastRequested.current) return;
       const rect = el.getBoundingClientRect();
       pendingAnchor.current = anchorAt(pages, zoom, el.scrollTop, e.clientY - rect.top, offsets);
-      const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.002));
-      onZoomRequest(clampZoom(Math.round(zoom * factor * 100) / 100));
+      lastRequested.current = next;
+      onZoomRequest(next);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
