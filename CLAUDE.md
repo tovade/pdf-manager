@@ -91,4 +91,6 @@ On Windows, a running dev app locks `pdfium.dll` in `target/debug`; run Rust che
 
 ### Security
 
+Touchpad pinch: wry only enables WebView2 pinch zoom together with `zoomHotkeysEnabled` (which would also let Ctrl+wheel/Ctrl+=/− zoom the whole UI), so [webview.rs](src-tauri/src/webview.rs) turns on pinch alone at startup; `main.tsx` cancels every ctrl+wheel and `index.css` sets `touch-action: pan-x pan-y` so only the PDF viewer zooms.
+
 Tauri capabilities are intentionally minimal (`core:default`, window `destroy`, dialog open/save); the asset protocol is limited to the library folder. Don't widen these without reason.

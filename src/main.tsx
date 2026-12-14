@@ -23,6 +23,17 @@ if (import.meta.env.PROD) {
   });
 }
 
+// The backend enables WebView2 pinch zoom so touchpad pinches reach the PDF viewer (as
+// ctrl+wheel). Cancel those everywhere so the app UI itself is never page-scaled; the viewer
+// handles them on its scroll area before they get here.
+window.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.ctrlKey) e.preventDefault();
+  },
+  { passive: false },
+);
+
 startAutosave();
 
 const root = document.getElementById("root");
