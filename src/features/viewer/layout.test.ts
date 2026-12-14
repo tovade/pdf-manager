@@ -10,6 +10,7 @@ import {
   pageAt,
   pageOffsets,
   scrollTopFor,
+  wheelZoomFactor,
   zoomIn,
   zoomOut,
 } from "./layout";
@@ -24,6 +25,26 @@ describe("zoom steps", () => {
     expect(zoomOut(1)).toBe(0.9);
     expect(zoomIn(5)).toBe(5);
     expect(zoomOut(0.25)).toBe(0.25);
+  });
+});
+
+describe("wheelZoomFactor", () => {
+  it("follows a pinch exactly (deltaY = -100 ln scale)", () => {
+    for (const scale of [0.9, 0.98, 1.01, 1.25]) {
+      expect(wheelZoomFactor(-100 * Math.log(scale), 0, true)).toBeCloseTo(scale, 10);
+    }
+  });
+
+  it("small pinch steps accumulate instead of vanishing", () => {
+    // 20 tiny pinch events of +1% each should zoom ~22%, not stay at 100%.
+    let z = 1;
+    for (let i = 0; i < 20; i++) z *= wheelZoomFactor(-100 * Math.log(1.01), 0, true);
+    expect(z).toBeCloseTo(1.01 ** 20, 10);
+  });
+
+  it("uses a gentler curve for a mouse wheel notch", () => {
+    expect(wheelZoomFactor(100, 0, false)).toBeCloseTo(Math.exp(-0.2));
+    expect(wheelZoomFactor(-3, 1, false)).toBeCloseTo(Math.exp(0.15));
   });
 });
 

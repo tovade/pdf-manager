@@ -23,6 +23,18 @@ export function clampZoom(z: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 }
 
+/**
+ * Zoom multiplier for one Ctrl/⌘ + wheel event.
+ *
+ * A touchpad pinch arrives as a stream of ctrl+wheel events whose `deltaY` is
+ * `-100 · ln(scale)` (Chromium/WebKit), so `exp(-deltaY / 100)` follows the fingers exactly.
+ * A real mouse wheel (Ctrl held) sends ~100px per notch, which gets a gentler curve.
+ */
+export function wheelZoomFactor(deltaY: number, deltaMode: number, pinch: boolean): number {
+  if (pinch) return Math.exp(-deltaY / 100);
+  return Math.exp(-deltaY * (deltaMode === 1 ? 0.05 : 0.002));
+}
+
 export function zoomIn(z: number): number {
   return ZOOM_STEPS.find((s) => s > z + 1e-3) ?? MAX_ZOOM;
 }
