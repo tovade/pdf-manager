@@ -12,6 +12,7 @@ bun run fetch-pdfium        # one-time: downloads PDFium into src-tauri/resource
 bun run fetch-ocr-models    # one-time: downloads the ocrs models (~12 MB) into src-tauri/resources/ocr
 bun tauri dev               # Vite on :1420 + the app, with hot reload
 bun tauri build             # installers in src-tauri/target/release/bundle/ (msi + nsis on Windows, ~5 min)
+bun run build:linux         # .deb/.rpm/AppImage via Docker (Ubuntu 22.04) into src-tauri/target/linux-bundle/; builds the committed HEAD
 
 bun run typecheck           # tsc for the app and node configs
 bun run lint                # ESLint (typescript-eslint strict, no `any`, no `!`)
